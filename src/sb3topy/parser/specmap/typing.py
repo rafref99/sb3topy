@@ -63,8 +63,9 @@ def get_input_type(target, value):
             block = target.blocks[value]
             # Shadow block (dropdown)
             if block['shadow']:
-                # Return the value of the field
-                return 'literal', value[0]
+                # Infer the type from the dropdown's only field.
+                field = next(iter(block['fields'].values()))
+                return get_literal_type(field[0])
 
             # Just a block
             return get_block_type(target, block)

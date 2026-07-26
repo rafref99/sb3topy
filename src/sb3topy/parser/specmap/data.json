@@ -1109,9 +1109,9 @@
     "operator_round": {
         "type": "int",
         "args": {
-            "NUM": "int"
+            "NUM": "float"
         },
-        "code": "{NUM}"
+        "code": "scratch_round({NUM})"
     },
     "operator_mathop": {
         "type": "float",
@@ -1223,28 +1223,28 @@
     "data_showvariable": {
         "type": "stack",
         "args": {
-            "VARIABLE": "variable"
+            "VARIABLE": "variable_name"
         },
         "code": "util.runtime.sprites.monitors_show('var', {VARIABLE})"
     },
     "data_hidevariable": {
         "type": "stack",
         "args": {
-            "VARIABLE": "variable"
+            "VARIABLE": "variable_name"
         },
         "code": "util.runtime.sprites.monitors_hide('var', {VARIABLE})"
     },
     "data_showlist": {
         "type": "stack",
         "args": {
-            "LIST": "list"
+            "LIST": "list_name"
         },
         "code": "util.runtime.sprites.monitors_show('list', {LIST})"
     },
     "data_hidelist": {
         "type": "stack",
         "args": {
-            "LIST": "list"
+            "LIST": "list_name"
         },
         "code": "util.runtime.sprites.monitors_hide('list', {LIST})"
     },
@@ -1270,20 +1270,6 @@
             "VALUE": "float"
         },
         "code": "{VARIABLE} = tonum({VARIABLE}) + {VALUE}"
-    },
-    "data_showvariable": {
-        "type": "stack",
-        "args": {
-            "VARIABLE": "variable"
-        },
-        "code": "pass # show variable"
-    },
-    "data_hidevariable": {
-        "type": "stack",
-        "args": {
-            "VARIABLE": "variable"
-        },
-        "code": "pass # hide variable"
     },
     "data_listcontents": {
         "type": "str",
@@ -1397,20 +1383,6 @@
             "ITEM": "any"
         },
         "code": "{ITEM} in {LIST}"
-    },
-    "data_showlist": {
-        "type": "stack",
-        "args": {
-            "LIST": "list"
-        },
-        "code": "{LIST}.show()"
-    },
-    "data_hidelist": {
-        "type": "stack",
-        "args": {
-            "LIST": "list"
-        },
-        "code": "{LIST}.hide()"
     },
     "procedures_definition": {
         "type": "hat",

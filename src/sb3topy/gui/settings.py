@@ -736,7 +736,10 @@ class ProjectFrame(ctk.CTkFrame):
         self.master_volume = ctk.IntVar(app, name="MASTER_VOLUME")
 
         ctk.CTkLabel(audio_frame, text="Audio", font=("", 12, "bold")).grid(row=0, column=0, sticky="w", padx=10, pady=5)
-        channels_label = ctk.CTkLabel(audio_frame, text="Mixer Channels:")
+        channels_label = ctk.CTkLabel(
+            audio_frame,
+            text="Initial Mixer Channels:",
+        )
         channels_spin = ctk.CTkEntry(
             audio_frame, width=70,
             textvariable=self.audio_channels)
@@ -783,7 +786,7 @@ class ProjectFrame(ctk.CTkFrame):
 
         self.username = ctk.StringVar(app, name="USERNAME")
         self.draw_fps = ctk.BooleanVar(app, name="DRAW_FPS")
-        self.random_seed = ctk.IntVar(app, name="RANDOM_SEED")
+        self.random_seed = ctk.StringVar(app, name="RANDOM_SEED")
 
         ctk.CTkLabel(misc_frame, text="Miscellaneous", font=("", 12, "bold")).grid(row=0, column=0, sticky="w", padx=10, pady=5)
         username_label = ctk.CTkLabel(misc_frame, text="Username:")

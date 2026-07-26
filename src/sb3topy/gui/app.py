@@ -199,7 +199,7 @@ class App(_BaseWindow):
         # Project / Miscellaneous
         ctk.BooleanVar(self, name="DRAW_FPS")
         ctk.StringVar(self, name="USERNAME")
-        ctk.IntVar(self, name="RANDOM_SEED")
+        ctk.StringVar(self, name="RANDOM_SEED")
 
         # Debug / Debug
         ctk.IntVar(self, name="LOG_LEVEL")
@@ -305,7 +305,9 @@ class App(_BaseWindow):
         # Project / Miscellaneous
         self.setvar("DRAW_FPS", config.DRAW_FPS)
         self.setvar("USERNAME", config.USERNAME)
-        self.setvar("RANDOM_SEED", config.RANDOM_SEED)
+        self.setvar(
+            "RANDOM_SEED",
+            "" if config.RANDOM_SEED is None else config.RANDOM_SEED)
 
         # Debug / Debug
         self.setvar("LOG_LEVEL", config.LOG_LEVEL)
@@ -404,7 +406,7 @@ class App(_BaseWindow):
 
         # Project / Miscellaneous
         config.USERNAME = self.getvar("USERNAME")
-        config.RANDOM_SEED = self.getvar("RANDOM_SEED")
+        config.RANDOM_SEED = optional_int(self.getvar("RANDOM_SEED"))
 
         # Debug / Debug
         config.LOG_LEVEL = int(self.getvar("LOG_LEVEL"))
@@ -420,3 +422,10 @@ def tkbool(value):
     tk checkboxes use '1' and '0' for True and False
     """
     return False if value == '0' else bool(value)
+
+
+def optional_int(value):
+    """Convert an optional GUI integer, preserving an empty value as None."""
+    if value is None or not str(value).strip():
+        return None
+    return int(value)

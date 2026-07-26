@@ -1,7 +1,9 @@
 import tkinter as tk
 import tempfile
 import unittest
+from unittest import mock
 
+from sb3topy.gui.app import optional_int
 from sb3topy.gui.convert import ConvertFrame
 
 
@@ -48,6 +50,11 @@ class ConvertDragDropTests(unittest.TestCase):
             "/tmp/Other Project.zip",
         ])
 
+    def test_optional_random_seed_preserves_empty_value(self):
+        self.assertIsNone(optional_int(""))
+        self.assertIsNone(optional_int(None))
+        self.assertEqual(optional_int(" 42 "), 42)
+
     def test_choose_project_path_prefers_first_supported_project_file(self):
         project_path = ConvertFrame.choose_project_path([
             "/tmp/readme.txt",
@@ -92,6 +99,7 @@ class ConvertDragDropTests(unittest.TestCase):
         frame.source_mode = _Var("URL")
         frame.project_url = _Var("https://scratch.mit.edu/projects/123/")
         frame.project_path = _Var("/tmp/local.sb3")
+        frame.output_path = _Var("/tmp/output")
 
         frame.convert()
 
@@ -109,11 +117,33 @@ class ConvertDragDropTests(unittest.TestCase):
         frame.source_mode = _Var("Directory")
         frame.project_url = _Var("https://scratch.mit.edu/projects/123/")
         frame.project_path = _Var("/tmp/project-dir")
+        frame.output_path = _Var("/tmp/output")
 
         frame.convert()
 
         self.assertEqual(frame.app.vars["PROJECT_PATH"], "/tmp/project-dir")
         self.assertEqual(frame.app.vars["PROJECT_URL"], "")
+
+    def test_convert_requires_an_output_folder(self):
+        frame = ConvertFrame.__new__(ConvertFrame)
+        frame.app = _FakeApp()
+        frame.source_mode = _Var("Directory")
+        frame.project_url = _Var("")
+        frame.project_path = _Var("/tmp/project.sb3")
+        frame.output_path = _Var("   ")
+
+        with mock.patch(
+                "sb3topy.gui.convert.messagebox.showerror") as showerror:
+            frame.convert()
+
+        showerror.assert_called_once_with(
+            "Output folder required",
+            "Choose an output folder before converting the project.",
+            parent=frame.app,
+        )
+        self.assertFalse(frame.app.wrote_config)
+        self.assertFalse(frame.app.ran_main)
+        self.assertEqual(frame.app.vars, {})
 
 
 if __name__ == "__main__":

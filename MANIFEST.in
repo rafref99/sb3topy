@@ -1,0 +1,8 @@
+include backlog.md
+include preview.png
+include run_gui_macos.command
+include run_gui_windows.cmd
+exclude tests/minimal.sb3
+recursive-include tests *.py
+recursive-include tests/fixtures *.md *.sb3
+recursive-include tools *.py

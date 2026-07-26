@@ -4,10 +4,27 @@ linter.py
 Provides pre-conversion analysis for Scratch projects.
 """
 
-import logging
-from typing import Dict, Any, List
+from collections import Counter, defaultdict
+from typing import Any, Dict
 
-logger = logging.getLogger(__name__)
+from .specmap import data
+
+
+NO_OP_BLOCKS = {
+    "looks_sayforsecs": "speech bubbles are not implemented",
+    "looks_say": "speech bubbles are not implemented",
+    "looks_thinkforsecs": "thought bubbles are not implemented",
+    "looks_think": "thought bubbles are not implemented",
+}
+
+LIMITED_BLOCKS = {
+    "sensing_askandwait": "uses blocking console input instead of an on-stage prompt",
+    "sensing_loudness": "microphone input is not implemented and reports zero",
+    "sensing_setdragmode": "drag mode is stored, but sprite dragging is not implemented",
+}
+
+LOUDNESS_EVENT_REASON = "microphone input is not implemented, so loudness events do not run"
+
 
 class Linter:
     """
@@ -26,21 +43,29 @@ class Linter:
                 "sounds": 0
             },
             "warnings": [],
-            "extensions": []
+            "extensions": [],
+            "unsupported_blocks": [],
+            "limited_blocks": [],
         }
+        self._opcode_counts = Counter()
+        self._opcode_targets = defaultdict(set)
+        self._limited_counts = Counter()
+        self._limited_targets = defaultdict(set)
+        self._limited_reasons = {}
 
     def analyze(self) -> Dict[str, Any]:
         """Runs the full analysis and returns the results."""
-        if not 'targets' in self.project_json:
+        if 'targets' not in self.project_json:
             return self.results
 
         self.results["extensions"] = self.project_json.get('extensions', [])
-        
+
         for target in self.project_json['targets']:
             self._analyze_target(target)
 
+        self._summarize_blocks()
         self._check_project_wide()
-        
+
         return self.results
 
     def _analyze_target(self, target: Dict[str, Any]):
@@ -62,37 +87,79 @@ class Linter:
     def _analyze_block(self, block: Dict[str, Any], target_name: str):
         """Analyzes a single block for potential issues."""
         opcode = block.get('opcode', '')
+        if opcode:
+            self._opcode_counts[opcode] += 1
+            self._opcode_targets[opcode].add(target_name)
 
-        # Warn about potentially slow loops
-        if opcode in ('control_forever', 'control_repeat', 'control_repeat_until'):
-            # Check if it's an empty loop or very simple loop
-            pass # Potential future check: empty loops that might hang without yield
+        limited_reason = LIMITED_BLOCKS.get(opcode)
+        if opcode == "event_whengreaterthan":
+            menu = block.get("fields", {}).get("WHENGREATERTHANMENU", [""])[0]
+            if str(menu).lower() == "loudness":
+                limited_reason = LOUDNESS_EVENT_REASON
+        if limited_reason is not None:
+            self._limited_counts[opcode] += 1
+            self._limited_targets[opcode].add(target_name)
+            self._limited_reasons[opcode] = limited_reason
 
-        # Warn about unsupported or problematic blocks
-        if opcode == 'videoSensing_whenMotionGreaterThan':
-            self.results["warnings"].append({
-                "type": "compatibility",
-                "message": f"Sprite '{target_name}' uses Video Sensing which has limited support.",
-                "target": target_name
-            })
-        
-        if opcode.startswith('music_'):
-             self.results["warnings"].append({
-                "type": "compatibility",
-                "message": f"Sprite '{target_name}' uses Music blocks which have limited support.",
-                "target": target_name
-            })
+    def _summarize_blocks(self):
+        """Aggregate unsupported and limited opcodes into useful warnings."""
+        for opcode in sorted(self._opcode_counts):
+            count = self._opcode_counts[opcode]
+            targets = sorted(self._opcode_targets[opcode])
+
+            if opcode in NO_OP_BLOCKS:
+                reason = NO_OP_BLOCKS[opcode]
+            elif opcode not in data.BLOCKS:
+                reason = "no conversion mapping is available"
+            else:
+                reason = None
+
+            if reason is not None:
+                item = {
+                    "opcode": opcode,
+                    "count": count,
+                    "targets": targets,
+                    "reason": reason,
+                }
+                self.results["unsupported_blocks"].append(item)
+                self.results["warnings"].append({
+                    "type": "unsupported_block",
+                    "opcode": opcode,
+                    "message": (
+                        f"Unsupported block '{opcode}' occurs {count} time(s) "
+                        f"in {', '.join(targets)}: {reason}."
+                    ),
+                })
+                continue
+
+            if opcode in self._limited_counts:
+                reason = self._limited_reasons[opcode]
+                item = {
+                    "opcode": opcode,
+                    "count": self._limited_counts[opcode],
+                    "targets": sorted(self._limited_targets[opcode]),
+                    "reason": reason,
+                }
+                self.results["limited_blocks"].append(item)
+                self.results["warnings"].append({
+                    "type": "limited_block",
+                    "opcode": opcode,
+                    "message": (
+                        f"Limited block '{opcode}' occurs {item['count']} time(s) "
+                        f"in {', '.join(item['targets'])}: {reason}."
+                    ),
+                })
 
     def _check_project_wide(self):
         """Checks for project-wide issues."""
         if self.results["stats"]["blocks"] > 5000:
-             self.results["warnings"].append({
+            self.results["warnings"].append({
                 "type": "performance",
                 "message": "Project has a large number of blocks (>5000), which may impact conversion time and performance."
             })
-        
+
         for ext in self.results["extensions"]:
-            if ext not in ('pen',): # List known well-supported extensions
+            if ext not in ('pen',):  # List known well-supported extensions
                 self.results["warnings"].append({
                     "type": "extension",
                     "message": f"Project uses extension '{ext}' which may not be fully supported."

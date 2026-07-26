@@ -1,5 +1,6 @@
 import os
 import asyncio
+import math
 import unittest
 from unittest import mock
 
@@ -11,7 +12,7 @@ import pygame as pg
 from types import SimpleNamespace
 
 from engine.render import Render
-from engine.events import on_greater
+from engine.events import on_broadcast, on_greater
 from engine.util import Events
 from engine.types.target import Target
 from engine.types import costumes as costume_module
@@ -54,6 +55,12 @@ class _StageCloneSource(Target):
 
 class _OtherCloneTarget(Target):
     pass
+
+
+class _BroadcastReceiver(Target):
+    @on_broadcast("hit")
+    async def receive_hit(self, util):
+        util.observed_position = util.projectile_position
 
 
 class CostumeEffectsTests(unittest.TestCase):
@@ -171,6 +178,40 @@ class CostumeEffectsTests(unittest.TestCase):
         costumes.clear_effects()
         image = costumes.get_image(type("Display", (), {"scale": 1})(), 90)
         self.assertEqual(image.get_at((0, 0)).a, 255)
+
+    def test_ghost_effect_casts_nan_to_zero_without_crashing(self):
+        costumes = self.make_costumes()
+
+        costumes.set_effect("ghost", float("nan"))
+        image = costumes.get_image(type("Display", (), {"scale": 1})(), 90)
+
+        self.assertEqual(costumes.effects["ghost"], 0)
+        self.assertEqual(image.get_at((0, 0)).a, 255)
+
+    def test_unbounded_effects_reject_infinity_before_rendering(self):
+        costumes = self.make_costumes()
+
+        for effect in ("color", "pixelate", "mosaic", "fisheye", "whirl"):
+            costumes.set_effect(effect, float("inf"))
+
+        image = costumes.get_image(type("Display", (), {"scale": 1})(), 90)
+
+        self.assertEqual(image.get_at((0, 0)), pg.Color(100, 120, 140, 255))
+        self.assertTrue(all(math.isfinite(value)
+                            for value in costumes.effects.values()))
+
+    def test_mask_includes_every_nontransparent_pixel(self):
+        costumes = self.make_costumes()
+        costumes.last_image = pg.Surface((3, 1), pg.SRCALPHA)
+        costumes.last_image.set_at((0, 0), (255, 255, 255, 255))
+        costumes.last_image.set_at((1, 0), (255, 255, 255, 1))
+        costumes.last_image.set_at((2, 0), (255, 255, 255, 0))
+
+        mask = costumes.get_mask()
+
+        self.assertTrue(mask.get_at((0, 0)))
+        self.assertTrue(mask.get_at((1, 0)))
+        self.assertFalse(mask.get_at((2, 0)))
 
     def test_special_costume_menu_values(self):
         image = pg.Surface((4, 4), pg.SRCALPHA)
@@ -453,6 +494,81 @@ class CostumeEffectsTests(unittest.TestCase):
         other._shown = True
         self.assertTrue(target.get_touching(util, "Other"))
 
+    def test_touching_own_sprite_family_ignores_the_querying_clone(self):
+        original = Target.__new__(Target)
+        original.sprite = pg.sprite.DirtySprite()
+        original.sprite.rect = pg.Rect(20, 20, 10, 10)
+        original.sprite.mask = pg.mask.Mask((10, 10), True)
+        original._shown = False
+        original.update = lambda _display, _create_mask=False: None
+
+        clone = Target.__new__(Target)
+        clone.sprite = pg.sprite.DirtySprite()
+        clone.sprite.rect = pg.Rect(0, 0, 10, 10)
+        clone.sprite.mask = pg.mask.Mask((10, 10), True)
+        clone._shown = True
+        clone.update = lambda _display, _create_mask=False: None
+        original.clones = [clone]
+
+        util = SimpleNamespace(
+            display=SimpleNamespace(),
+            sprites=SimpleNamespace(targets={"Ship": original}),
+        )
+
+        self.assertFalse(clone.get_touching(util, "Ship"))
+
+        sibling = Target.__new__(Target)
+        sibling.sprite = pg.sprite.DirtySprite()
+        sibling.sprite.rect = pg.Rect(0, 0, 10, 10)
+        sibling.sprite.mask = pg.mask.Mask((10, 10), True)
+        sibling._shown = True
+        sibling.update = lambda _display, _create_mask=False: None
+        original.clones.append(sibling)
+
+        self.assertTrue(clone.get_touching(util, "Ship"))
+
+    def test_touching_edge_uses_costume_bounds(self):
+        image = pg.Surface((20, 20), pg.SRCALPHA)
+        image.fill((255, 0, 0, 255))
+        asset = {
+            "name": "costume1",
+            "image": image,
+            "center": (10, 10),
+            "scale": 1,
+            "offset": pg.math.Vector2(0, 0),
+            "number": 1,
+        }
+        target = Target.__new__(Target)
+        target._xpos = 229
+        target._ypos = 0
+        target._direction = 90
+        target._shown = True
+        target.costume = Costumes(
+            0,
+            100,
+            "don't rotate",
+            [asset],
+            ({"costume1": asset}, {}),
+        )
+
+        self.assertFalse(target.get_touching(SimpleNamespace(), "_edge_"))
+
+        target._xpos = 230
+        self.assertTrue(target.get_touching(SimpleNamespace(), "_edge_"))
+
+        target._shown = False
+        self.assertFalse(target.get_touching(SimpleNamespace(), "_edge_"))
+
+    def test_direction_ignores_infinity_instead_of_becoming_nan(self):
+        target = Target.__new__(Target)
+        target._direction = 45
+        target.costume = SimpleNamespace(dirty=False)
+        target.sprite = SimpleNamespace(visible=False)
+
+        target.direction = float("inf")
+
+        self.assertEqual(target.direction, 45)
+
     def test_color_touching_color_detects_overlapping_sprite_pixels(self):
         target = Target.__new__(Target)
         target.sprite = pg.sprite.DirtySprite()
@@ -715,6 +831,34 @@ class CostumeEffectsTests(unittest.TestCase):
 
         self.assertEqual(events.events, {})
 
+    def test_broadcast_wait_starts_receivers_before_queued_scripts_advance(self):
+        events = Events()
+        receiver = _BroadcastReceiver()
+        stage = Target.__new__(Target)
+        stage._events = {}
+        stage._tasks = {}
+        sprites = SimpleNamespace(
+            sprites=lambda: [receiver.sprite],
+            stage=stage,
+        )
+        util = SimpleNamespace(
+            projectile_position=0,
+            observed_position=None,
+        )
+
+        async def advance_projectile():
+            await asyncio.sleep(0)
+            util.projectile_position = 1
+
+        async def run_event():
+            mover = asyncio.create_task(advance_projectile())
+            await events.broadcast_wait(util, sprites, "hit")
+            await mover
+
+        asyncio.run(run_event())
+
+        self.assertEqual(util.observed_position, 0)
+
     def test_transparent_border_trim_preserves_center_offset(self):
         image = pg.Surface((10, 10), pg.SRCALPHA)
         image.fill((0, 0, 0, 0))
@@ -777,7 +921,7 @@ class CostumeEffectsTests(unittest.TestCase):
         self.assertIs(group.added[0][0].target, _OtherCloneTarget.clones[0])
         self.assertEqual(sent_events, [(_OtherCloneTarget.clones[0], "clone_start")])
 
-    def test_sound_pitch_effect_is_reduced_before_resampling(self):
+    def test_sound_pitch_effect_uses_scratch_units_without_scaling(self):
         sound = mock.Mock()
         sounds = Sounds(100, [sound], {"engine": sound})
         sounds.set_effect("pitch", 100)
@@ -791,7 +935,114 @@ class CostumeEffectsTests(unittest.TestCase):
             return apply_pitch
 
         apply_pitch = asyncio.run(play_sound())
-        apply_pitch.assert_called_once_with(sound, 65)
+        apply_pitch.assert_called_once_with(sound, 100)
+
+    def test_sound_pitch_effect_clamps_to_scratch_range(self):
+        sounds = Sounds(100, [], {})
+
+        sounds.set_effect("pitch", 500)
+        self.assertEqual(sounds.effects["pitch"], 360)
+
+        sounds.change_effect("pitch", -1000)
+        self.assertEqual(sounds.effects["pitch"], -360)
+
+    def test_sound_pitch_120_resamples_to_one_octave(self):
+        sound = pg.mixer.Sound(buffer=bytes(4000))
+        sounds = Sounds(100, [sound], {"engine": sound})
+
+        shifted = sounds._apply_pitch(sound, 120)
+
+        source_frames = len(pg.sndarray.array(sound))
+        shifted_frames = len(pg.sndarray.array(shifted))
+        self.assertEqual(shifted_frames, round(source_frames / 2))
+
+    def test_simultaneous_sounds_claim_separate_channels_immediately(self):
+        class FakeChannel:
+            def __init__(self):
+                self.sound = None
+
+            def set_volume(self, _left, _right):
+                pass
+
+            def play(self, sound):
+                self.sound = sound
+
+            def get_sound(self):
+                return self.sound
+
+            def stop(self):
+                self.sound = None
+
+        first_sound = mock.Mock()
+        first_sound.get_length.return_value = 0
+        second_sound = mock.Mock()
+        second_sound.get_length.return_value = 0
+        first = Sounds(100, [first_sound], {"first": first_sound})
+        second = Sounds(100, [second_sound], {"second": second_sound})
+        channels = [FakeChannel(), FakeChannel()]
+
+        def find_channel():
+            return next(
+                (channel for channel in channels if channel.sound is None),
+                None,
+            )
+
+        async def play_together():
+            with mock.patch.object(
+                pg.mixer,
+                "find_channel",
+                side_effect=find_channel,
+            ):
+                first_task = first.play("first")
+                second_task = second.play("second")
+
+                self.assertIs(channels[0].sound, first_sound)
+                self.assertIs(channels[1].sound, second_sound)
+                await asyncio.gather(first_task, second_task)
+
+        asyncio.run(play_together())
+
+    def test_sound_pool_expands_when_every_channel_is_busy(self):
+        channel = mock.Mock()
+        sound = mock.Mock()
+        sound.get_length.return_value = 0
+        sounds = Sounds(100, [sound], {"note": sound})
+
+        async def play_after_pool_fills():
+            with (
+                mock.patch.object(
+                    pg.mixer,
+                    "find_channel",
+                    side_effect=[None, channel],
+                ),
+                mock.patch.object(
+                    pg.mixer,
+                    "get_num_channels",
+                    return_value=8,
+                ),
+                mock.patch.object(pg.mixer, "set_num_channels") as resize,
+            ):
+                task = sounds.play("note")
+                resize.assert_called_once_with(16)
+                channel.play.assert_called_once_with(sound)
+                await task
+
+        asyncio.run(play_after_pool_fills())
+
+    def test_deleting_clone_does_not_stop_started_sounds(self):
+        clone = Target.__new__(Target)
+        clone.is_clone = True
+        clone.clones = [clone]
+        clone.sprite = mock.Mock()
+        clone._tasks = {}
+        clone.sounds = mock.Mock()
+        clone.front_layer = mock.Mock()
+        Target._clones = [clone]
+
+        with self.assertRaises(asyncio.CancelledError):
+            clone.delete_clone(SimpleNamespace())
+
+        clone.sounds.stop.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ Contains the Convert tab of the gui
 
 import tkinter as tk
 from os import path as ospath
-from tkinter import filedialog
+from tkinter import filedialog, messagebox
 import customtkinter as ctk
 
 from . import style
@@ -211,6 +211,16 @@ class ConvertFrame(ctk.CTkFrame):
 
     def convert(self):
         """Run the converter"""
+        output_path = self.output_path.get().strip()
+        if not output_path:
+            messagebox.showerror(
+                "Output folder required",
+                "Choose an output folder before converting the project.",
+                parent=self.app,
+            )
+            return
+
+        self.output_path.set(output_path)
         self.app.setvar("AUTORUN", True)
         if self.source_mode.get() == "URL":
             self.set_project_url(self.project_url.get())

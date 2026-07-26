@@ -18,13 +18,16 @@ All motion blocks are fully supported.
 
 ### Speech bubbles
 
-Looks speech bubble blocks are not yet supported. Text is instead printed to the console window. Speech blocks with a delay will still wait for the correct amount of time.
+Looks speech and thought bubble blocks are not yet supported. They are reported during conversion and currently have no runtime effect.
 
 ![looks speech blocks](scratchblocks/svg/looks_speech.svg)
 
 ### Graphic effects
 
-A limited number of graphic effects are functional. Currently, only the color, brightness, and ghost effect blocks work as expected. Clearing graphic effects also works correctly.
+All standard graphic effect blocks are implemented. Color, brightness, and
+ghost closely follow Scratch behavior; pixelate, mosaic, fisheye, and whirl
+use Pygame approximations and can render differently. Clearing graphic effects
+is supported.
 
 ![looks effect blocks](scratchblocks/svg/looks_effects.svg)
 
@@ -38,8 +41,7 @@ All other looks blocks are fully supported
 
 ## When greater than
 
-The when greater than block is not full implemented. In particular, the microphone is not supported so when loudness is greater than
-does not work. The when timer greater than block might work as expected.
+The when greater than block is not fully implemented. Timer events are supported, but microphone input is not, so loudness events do not work.
 
 ![when greater than events](scratchblocks/svg/events_greater.svg)
 
@@ -59,8 +61,9 @@ All control blocks are fully supported.
 
 ### Touching color
 
-The sensing color blocks do not yet work, but they should be added
-in the future.
+Touching-color and color-touching-color sensing are implemented. They inspect
+rendered sprite, backdrop, and pen pixels; color comparisons and performance
+may differ from Scratch in complex scenes.
 
 ![sensing color blocks](scratchblocks/svg/sensing_color.svg)
 
@@ -100,8 +103,11 @@ All operator blocks are fully implemented.
 
 ### Variable monitors
 
-Variable monitors are not yet supported. Using the show block on
-a variable will print its current value to the console, however.
+Variable and list monitors are supported, including normal, large, slider,
+and scrollable list displays. The show and hide blocks update the matching
+monitor at runtime. Built-in x position, y position, direction, and timer
+monitors are also supported; other reporter monitor types are skipped with a
+warning.
 
 ![variable show/hide blocks](scratchblocks/svg/variable_monitors.svg)
 

@@ -104,7 +104,13 @@ class Events:
     def __init__(self):
         self.events: Dict[str, asyncio.Task] = {}
 
-    def _send(self, util: 'Util', sprites: 'Sprites', event: str, restart: bool) -> asyncio.Task:
+    def _send(
+            self,
+            util: 'Util',
+            sprites: 'Sprites',
+            event: str,
+            restart: bool,
+            eager_start: bool = False) -> asyncio.Task:
         """
         Creates a tasks for every couroutine tied to an event, and
         creates a parent task waiting for each of the child tasks to
@@ -132,8 +138,16 @@ class Events:
         # Get a list of child tasks to runs
         tasks: List[asyncio.Task] = []
         for sprite in sprites.sprites():
-            tasks.extend(sprite.target.start_event(util, event, restart))
-        tasks.extend(sprites.stage.start_event(util, event, restart))
+            if eager_start:
+                tasks.extend(sprite.target.start_event(
+                    util, event, restart, eager_start=True))
+            else:
+                tasks.extend(sprite.target.start_event(util, event, restart))
+        if eager_start:
+            tasks.extend(sprites.stage.start_event(
+                util, event, restart, eager_start=True))
+        else:
+            tasks.extend(sprites.stage.start_event(util, event, restart))
 
         # Save and return the parent task
         task = asyncio.create_task(self._handle_tasks(tasks))
@@ -151,10 +165,17 @@ class Events:
         """Starts an event for all sprites. Cannot be awaited."""
         self._send(util, sprites, event, restart)
 
-    async def send_wait(self, util: 'Util', sprites: 'Sprites', event: str, restart: bool):
+    async def send_wait(
+            self,
+            util: 'Util',
+            sprites: 'Sprites',
+            event: str,
+            restart: bool,
+            eager_start: bool = False):
         """Starts an event for all sprites. Should be awaited."""
         # Get the task
-        task = self._send(util, sprites, event, restart)
+        task = self._send(
+            util, sprites, event, restart, eager_start=eager_start)
 
         # Wait for it, but catch if it is cancelled
         try:
@@ -203,4 +224,9 @@ class Events:
     async def broadcast_wait(self, util: 'Util', sprites: 'Sprites', event: str):
         """Parses a broadcast name and sends it. Awaitable."""
         event_name = 'broadcast_' + event.lower()
-        await self.send_wait(util, sprites, event_name, True)
+        # Scratch starts broadcast-and-wait receivers in the current
+        # scheduler step. Starting them eagerly prevents already queued
+        # scripts from advancing shared state before a receiver gets its
+        # first turn.
+        await self.send_wait(
+            util, sprites, event_name, True, eager_start=True)

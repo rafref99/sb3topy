@@ -74,6 +74,12 @@ class Inputs:
 
     def e_mousedown(self, util, events, sprites, event):
         """Handles a mouse click"""
+        # Pygame includes the current pointer position on button events. Keep
+        # Scratch's mouse reporters in sync even when the pointer has not
+        # emitted a separate motion event (for example, just after a menu
+        # transition places a button underneath it).
+        self.e_mousemotion(util.display, sprites, event)
+
         # Mouse down only for button 1
         if event.button == 1:
             self.mouse_down = True
@@ -85,9 +91,15 @@ class Inputs:
         for sprite in sprites.sprites():
             if not sprite.visible or sprite.target.costume.effects.get('ghost') == 100:
                 continue
+
+            # A click can arrive after a script changes a button's costume or
+            # position but before the next render pass. Refresh its geometry
+            # and mask before calculating the local pixel coordinate. Doing
+            # this in the opposite order makes the first click update stale
+            # state and the second click perform the actual hit.
+            sprite.target.update(util.display, True)
             offset = sprite.rect.topleft
             offset = (point[0] - offset[0], point[1] - offset[1])
-            sprite.target.update(util.display, True)
             try:
                 if sprite.mask.get_at(offset):
                     events.send_to(util, sprite.target, "sprite_clicked")

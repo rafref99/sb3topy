@@ -7,7 +7,7 @@ Orchestrates the job of parsing the project.json
 import logging
 from typing import Dict, List, Any, Optional, Tuple, Union
 
-from .. import config
+from .. import config, project as project_helpers
 from . import sanitizer, specmap, targets, linter, ast_generator
 from .specmap import codemap
 from .variables import Variables
@@ -50,6 +50,17 @@ class Parser:
         results = linter.lint_project(self.project.json)
         for warning in results['warnings']:
             logger.warning("Linter: %s", warning['message'])
+        results["assets"] = {
+            "missing_costumes": sorted(
+                name for name, converted in self.manifest.costumes.items()
+                if converted is None
+            ),
+            "missing_sounds": sorted(
+                name for name, converted in self.manifest.sounds.items()
+                if converted is None
+            ),
+        }
+        project_helpers.save_compatibility_report(results, self.manifest)
 
         # Run the first parsing pass
         self.first_pass()
@@ -296,7 +307,7 @@ class Parser:
         Otherwise, the value will be quoted and a warning shown.
         """
         # Resolve the variable/list name if it's an ID
-        if end_type in ('variable', 'list'):
+        if end_type in ('variable', 'list', 'variable_name', 'list_name'):
             # The value could be [name, id] or just name/id
             if isinstance(value, (list, tuple)):
                 value = value[1] if len(value) > 1 else value[0]
@@ -314,6 +325,16 @@ class Parser:
         # Get a list identifier
         if end_type == 'list':
             return self.target.vars.get_reference('list', value)
+
+        # Get the generated attribute name used by a variable monitor
+        if end_type == 'variable_name':
+            variable = self.target.vars.get_var('var', value)
+            return sanitizer.quote_string(variable.clean_name)
+
+        # Get the generated attribute name used by a list monitor
+        if end_type == 'list_name':
+            variable = self.target.vars.get_var('list', value)
+            return sanitizer.quote_string(variable.clean_name)
 
         # Get a universal variable identifier
         if end_type == 'property':

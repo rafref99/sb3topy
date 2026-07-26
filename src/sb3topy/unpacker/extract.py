@@ -43,7 +43,7 @@ def extract_project(manifest: project.Manifest, project_path, extract_config=Non
     try:
         project_zip = zipfile.ZipFile(project_path, 'r')
 
-        if not "project.json" in project_zip.namelist():
+        if "project.json" not in project_zip.namelist():
             logger.error(
                 "Could not find 'project.json' in '%s'", project_path)
             return None

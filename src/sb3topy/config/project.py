@@ -42,8 +42,8 @@ Title Settings:
         as {FPS} and {TURBO}
 
 Audio Settings:
-    AUDIO_CHANNELS: The number of audio channels to tell the pygame
-        mixer to create.
+    AUDIO_CHANNELS: The initial number of audio channels to tell the
+        pygame mixer to create. The pool expands when they are all busy.
 
     MASTER_VOLUME: Adjusts the volume of the entire project.
 

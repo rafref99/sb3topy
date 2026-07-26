@@ -12,7 +12,7 @@ from os import path
 
 from .parser import sanitizer
 
-__all__ = ('Project', 'Manifest')
+__all__ = ('Project', 'Manifest', 'save_compatibility_report')
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ class Project:
         is in the sb2 format, conversion info will be provided.
         """
 
-        if not 'targets' in self.json:
+        if 'targets' not in self.json:
             if 'objName' in self.json:
                 logger.error((
                     "Project is in the sb2 format.\nPlease save the "
@@ -137,3 +137,13 @@ def save_json(project: Project, manifest: Manifest, pretty=False):
     with open(save_path, 'w', encoding='utf-8') as json_file:
         json.dump(project.json, json_file,
                   indent=4 if pretty else None)
+
+
+def save_compatibility_report(report, manifest: Manifest):
+    """Save the parser's machine-readable compatibility analysis."""
+    save_path = path.join(manifest.output_dir, "compatibility-report.json")
+    logger.info("Saving compatibility report to '%s'", save_path)
+
+    with open(save_path, 'w', encoding='utf-8') as report_file:
+        json.dump(report, report_file, indent=2)
+        report_file.write('\n')

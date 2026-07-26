@@ -39,7 +39,7 @@ class Identifiers:
         The new unique identifier is then added to the internal set.
         """
         for suffix in self._letter_iter():
-            if not ident + suffix in self.set:
+            if ident + suffix not in self.set:
                 self.set.add(ident + suffix)
                 return ident + suffix
 

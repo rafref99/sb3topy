@@ -6,7 +6,7 @@ compatibility.
 """
 
 __all__ = [
-    'tonum', 'toint', 'letter_of', 'pick_rand',
+    'tonum', 'toint', 'scratch_round', 'letter_of', 'pick_rand',
     'gt', 'lt', 'eq', 'div', 'sqrt'
 ]
 
@@ -18,6 +18,8 @@ from typing import Any, Union
 def tonum(value: Any) -> Union[int, float]:
     """Attempt to cast a value to a number"""
     if isinstance(value, (int, float)):
+        if isinstance(value, float) and math.isnan(value):
+            return 0
         return value
     try:
         f_value = float(value)
@@ -40,12 +42,19 @@ def toint(value: Any) -> int:
         return 0
 
 
+def scratch_round(value: Any) -> Union[int, float]:
+    """Round using Scratch/JavaScript semantics, preserving infinity."""
+    number = tonum(value)
+    if math.isinf(number):
+        return number
+    return math.floor(number + 0.5)
+
+
 def letter_of(text: str, index: int) -> str:
     """Gets a letter from string"""
-    try:
+    if 1 <= index <= len(text):
         return text[index - 1]
-    except IndexError:
-        return ""
+    return ""
 
 
 def pick_rand(number1: Union[int, float], number2: Union[int, float]) -> Union[int, float]:
@@ -87,11 +96,19 @@ def eq(value1: Any, value2: Any) -> bool:  # pylint: disable=invalid-name
 
 
 def div(value1: Any, value2: Any) -> Union[int, float]:
-    """Divide handling division by zero"""
-    try:
-        return tonum(value1) / tonum(value2)
-    except ZeroDivisionError:
-        return float('infinity')
+    """Divide using Scratch/JavaScript zero-division semantics."""
+    numerator = tonum(value1)
+    denominator = tonum(value2)
+
+    if denominator == 0:
+        # JavaScript, and therefore Scratch, distinguishes 0 / 0 (NaN)
+        # from a non-zero value divided by zero (signed infinity).
+        if numerator == 0:
+            return float('nan')
+        sign = math.copysign(1.0, numerator) * math.copysign(1.0, denominator)
+        return math.copysign(float('infinity'), sign)
+
+    return numerator / denominator
 
 
 def sqrt(value: Union[int, float]) -> float:

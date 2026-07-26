@@ -5,12 +5,14 @@ Contains the Costumes class and helper functions
 """
 
 import logging
+import math
 import random
 
 import pygame as pg
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING, Union
 
 from ..config import STAGE_SIZE
+from ..operators import tonum
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +108,7 @@ class Costumes:
             try:
                 image = pg.image.load("assets/" + path).convert_alpha()
                 self._cache[path] = image
-            except (pg.error, FileNotFoundError) as error:
+            except (pg.error, FileNotFoundError):
                 logger.warning(
                     "Failed to load '%s'. Using a blank image instead.",
                     path,
@@ -222,6 +224,17 @@ class Costumes:
     def set_effect(self, effect: str, value: float):
         """Sets and wraps/clamps a graphics effect"""
         effect = str(effect).lower()
+        # Scratch casts every graphics-effect input to a number. In
+        # particular, NaN becomes zero before the effect is applied.
+        value = tonum(value)
+
+        # Unbounded renderer effects cannot represent infinity. Scratch's
+        # WebGL renderer effectively produces no useful effect for these
+        # values, so keep the Pygame transform finite and stable.
+        if (isinstance(value, float) and not math.isfinite(value) and
+                effect not in ('ghost', 'brightness')):
+            value = 0
+
         if effect == 'ghost':
             self.effects[effect] = min(max(value, 0.0), 100.0)
         elif effect == 'brightness':
@@ -239,7 +252,7 @@ class Costumes:
         """Changes and wraps/clamps a graphics effect"""
         effect = str(effect).lower()
         current_value = self.effects.get(effect, 0.0)
-        self.set_effect(effect, current_value + value)
+        self.set_effect(effect, current_value + tonum(value))
 
     def clear_effects(self):
         """Clear all graphic effects"""
@@ -424,7 +437,10 @@ class Costumes:
         """
         Get a sprite mask using the last gotten image without effects
         """
-        return pg.mask.from_surface(self.last_image)
+        # Scratch treats every non-zero-alpha pixel as touchable. Pygame's
+        # default threshold of 127 would make the translucent half of fades
+        # visible but impossible to click or sense.
+        return pg.mask.from_surface(self.last_image, threshold=0)
 
 
 def hue_effect(src_image: pg.Surface, value: float) -> pg.Surface:

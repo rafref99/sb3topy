@@ -58,7 +58,7 @@ See `help(engine.config)` for information about config values.
 | `point_towards(util, other)`           | image      | Sets `target._direction` to point towards the sprite of name `other`.               |
 | `async glide(duration, endx, endy)`    | rect       | Moves slowly to (`endx`, `endy`) over `duration` seconds.                           |
 | `async glideto(util, duration, other)` | rect       | Moves slowly to the sprite of name `other` over `duration` seconds.                 |
-| `bounce_on_edge()`                     |            | Not implemented.                                                                    |
+| `bounce_on_edge()`                     | rect       | Reflects the target direction at a stage edge and moves it back within the stage.    |
 | `distance_to(util, other)`             |            | Gives the distance from target to the sprite of name `other` or to the `"_mouse_"`. |
 | `stop_other()`                         |            | Stops all scripts running in the sprite except for the current one.                 |
 | `async yield_()`                       |            | Allows other scripts to run for a tick. There may be multiple ticks per frame.      |

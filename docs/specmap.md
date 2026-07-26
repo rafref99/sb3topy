@@ -112,15 +112,17 @@ Reporter return types and block input arguments should have one of the literal t
 
 Block field arguments should have one of the field types listed below.
 
-| type         | description                                                                      |
-| ------------ | -------------------------------------------------------------------------------- |
-| field        | A string field.                                                                  |
-| variable     | A variable identifier, eg. `self.my_variable`.                                    |
-| list         | A list identifier, eg. `self.my_list`.                                        |
-| property     | A variable identifier, kept the same across all sprites, without a `sprite.`.    |
-| hat_ident    | A parsed function identifier.                                                    |
-| ex_hat_ident | An existing parsed function identifier, used by the solo broadcast optimization. |
-| proc_arg     | A procedure argument reporter identifier, used by the proc_arg mutation.         |
+| type          | description                                                                      |
+| ------------- | -------------------------------------------------------------------------------- |
+| field         | A string field.                                                                  |
+| variable      | A variable identifier, eg. `self.my_variable`.                                 |
+| list          | A list identifier, eg. `self.my_list`.                                         |
+| variable_name | The quoted generated attribute name for a variable monitor.                    |
+| list_name     | The quoted generated attribute name for a list monitor.                        |
+| property      | A variable identifier, kept the same across all sprites, without a `sprite.`.  |
+| hat_ident     | A parsed function identifier.                                                  |
+| ex_hat_ident  | An existing parsed function identifier, used by the solo broadcast optimization. |
+| proc_arg      | A procedure argument reporter identifier, used by the proc_arg mutation.       |
 
 
 ### Block types

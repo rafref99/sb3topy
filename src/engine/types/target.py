@@ -26,6 +26,7 @@ import pygame as pg
 from pygame.sprite import DirtySprite
 
 from .. import config
+from ..operators import tonum
 from .costumes import Costumes
 from .lists import List
 from .pen import Pen
@@ -237,6 +238,12 @@ class Target:
     @direction.setter
     def direction(self, degrees: float):
         """Sets and wraps the direction"""
+        degrees = tonum(degrees)
+        # Scratch ignores an infinite direction instead of allowing it to
+        # turn the sprite state into NaN and poison later motion calculations.
+        if not math.isfinite(degrees):
+            return
+
         # Wrap the new direction
         self._direction = degrees - ((degrees + 179) // 360) * 360
 
@@ -469,7 +476,12 @@ class Target:
         # sprite.dirty is set by the visible property
         Costumes.redraw_requested = True
 
-    def start_event(self, util: 'Util', name: str, restart: bool = True) -> PyList[asyncio.Task]:
+    def start_event(
+            self,
+            util: 'Util',
+            name: str,
+            restart: bool = True,
+            eager_start: bool = False) -> PyList[asyncio.Task]:
         """Starts and returns a list of tasks"""
         tasks: PyList[asyncio.Task] = []
         for cor, task in zip_longest(self._events.get(name, []),
@@ -488,7 +500,14 @@ class Target:
 
             # Start the task
             if cor is not None:
-                tasks.append(asyncio.create_task(cor(util)))
+                if eager_start:
+                    tasks.append(asyncio.Task(
+                        cor(util),
+                        loop=asyncio.get_running_loop(),
+                        eager_start=True,
+                    ))
+                else:
+                    tasks.append(asyncio.create_task(cor(util)))
 
         self._tasks[name] = tasks
         return tasks
@@ -585,6 +604,19 @@ class Target:
 
     def get_touching(self, util: 'Util', other: Any) -> bool:
         """Check if this sprite is touching another or its clones"""
+        if other == "_edge_":
+            if not self.shown:
+                return False
+
+            left, right, top, bottom = self._stage_bounds()
+            stage_w, stage_h = config.STAGE_SIZE
+            return (
+                left <= -stage_w / 2 or
+                right >= stage_w / 2 or
+                bottom <= -stage_h / 2 or
+                top >= stage_h / 2
+            )
+
         if other == "_mouse_":
             self.update(util.display, True)
             if not self.shown:
@@ -609,13 +641,17 @@ class Target:
         if not self.shown:
             return False
 
-        # Check if touching the original
-        if (other_target.shown and
+        # A sprite does not count itself as another touching instance when a
+        # sensing block names its own sprite family.
+        if (other_target is not self and other_target.shown and
                 pg.sprite.collide_mask(other_target.sprite, self.sprite)):
             return True
 
         # Check if touching a clone
         for clone in other_target.clones:
+            if clone is self:
+                continue
+
             # Update the clones image too
             clone.update(util.display, True)
 
@@ -776,9 +812,6 @@ class Target:
             for tasks in self._tasks.values():
                 for task in tasks:
                     task.cancel()
-
-            # Stop all playing sounds
-            self.sounds.stop()
 
             # Stop this task now
             raise asyncio.CancelledError()

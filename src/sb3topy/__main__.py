@@ -9,4 +9,4 @@ A wrapper for sb3topy.main
 from . import main
 
 if __name__ == '__main__':
-    main.main()
+    raise SystemExit(main.cli())

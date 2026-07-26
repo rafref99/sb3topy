@@ -53,7 +53,6 @@ class Sounds:
     _cache: Dict[str, pg.mixer.Sound] = {}
     _pitch_cache: Dict[Tuple[pg.mixer.Sound, float], pg.mixer.Sound] = {}
     _all_sounds: Dict[pg.mixer.Channel, 'Task'] = {}
-    _pitch_effect_scale = 0.65
 
     def __init__(self, volume: float, sounds: List[Dict[str, Any]], copy_dict: Optional[Dict[str, pg.mixer.Sound]] = None):
         if copy_dict is None:
@@ -121,8 +120,7 @@ class Sounds:
             # Apply pitch effect if necessary
             pitch = self.effects.get('pitch', 0.0)
             if pitch != 0.0:
-                sound = self._apply_pitch(
-                    sound, pitch * self._pitch_effect_scale)
+                sound = self._apply_pitch(sound, pitch)
 
             # Stop the sound if it is already playing
             for channel, task in list(self._channels.items()):
@@ -130,12 +128,27 @@ class Sounds:
                     channel.stop()
                     task.cancel()
 
-            # Try to play it on an open channel
+            # Claim an open channel immediately. Starting playback in the
+            # background task leaves the channel looking idle until the event
+            # loop runs that task, so simultaneous notes can all select the
+            # same channel and overwrite one another.
             channel = pg.mixer.find_channel()
+            if channel is None:
+                # AUDIO_CHANNELS is the initial pool size, not a polyphony
+                # limit. Grow the pool instead of silently dropping a sound
+                # while long notes are still occupying every channel.
+                channel_count = pg.mixer.get_num_channels()
+                pg.mixer.set_num_channels(max(1, channel_count * 2))
+                channel = pg.mixer.find_channel()
             if channel:
-                return asyncio.create_task(
+                channel.set_volume(*self._get_volume())
+                channel.play(sound)
+                task = asyncio.create_task(
                     self._handle_channel(sound, channel))
-        
+                self._channels[channel] = task
+                self._all_sounds[channel] = task
+                return task
+
         # Return a dummy task
         return asyncio.create_task(asyncio.sleep(0))
 
@@ -192,25 +205,22 @@ class Sounds:
             return sound
 
     async def _handle_channel(self, sound: pg.mixer.Sound, channel: pg.mixer.Channel):
-        """Saves the channel and waits for it to finish"""
-        # Start the sound
+        """Wait for a channel to finish and clear its registration."""
         delay = sound.get_length()
-        channel.set_volume(*self._get_volume())
-        channel.play(sound)
-
-        # Create a cancelable waiting task
-        task = asyncio.create_task(asyncio.sleep(delay))
-        self._channels[channel] = task
-        self._all_sounds[channel] = task
+        task = asyncio.current_task()
 
         # Pop the channel once it is done or cancelled
         try:
-            await task
+            await asyncio.sleep(delay)
         except asyncio.CancelledError:
             pass
         finally:
-            self._channels.pop(channel, None)
-            self._all_sounds.pop(channel, None)
+            # A newly started sound may already have reused this channel.
+            # Do not let the old task remove the new task's registration.
+            if self._channels.get(channel) is task:
+                self._channels.pop(channel, None)
+            if self._all_sounds.get(channel) is task:
+                self._all_sounds.pop(channel, None)
 
     @classmethod
     def stop_all(cls):
@@ -235,7 +245,7 @@ class Sounds:
             self.effects['pan'] = max(-100.0, min(100.0, value))
             self._update_volume()
         elif effect == 'pitch':
-            self.effects['pitch'] = value
+            self.effects['pitch'] = max(-360.0, min(360.0, value))
 
     def change_effect(self, effect: str, value: float):
         """Change a sound effect"""

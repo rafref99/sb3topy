@@ -127,12 +127,13 @@ class Convert:
             new_md5ext = self.convert_svg(md5ext)
 
         # If the output file doesn't exist, use a fallback
-        if not path.isfile(path.join(self.output_dir, "assets", new_md5ext)):
+        assets_dir = path.join(self.output_dir, "assets")
+        if not path.isfile(path.join(assets_dir, new_md5ext)):
             logger.warning("Failed to locate %s after conversion.",
                            new_md5ext)
 
             new_md5ext = convert_svg.fallback_image(
-                "", self.output_dir, md5ext)
+                "", assets_dir, md5ext, self.config)
 
         return md5ext, new_md5ext
 
@@ -158,13 +159,14 @@ class Convert:
 
     def convert_mp3(self, md5ext):
         """Converts an mp3 asset to wav"""
+        stem = path.splitext(md5ext)[0]
+
         # Get the new md5ext reflecting the conversion
-        new_md5ext = md5ext.rstrip('.mp3') + '-mp3.wav'
+        new_md5ext = stem + '-mp3.wav'
 
         # Get the input and output paths
         asset_path = path.join(self.output_dir, "assets", md5ext)
-        save_path = path.join(self.output_dir, "assets",
-                              md5ext.rstrip('.mp3') + '-mp3.wav')
+        save_path = path.join(self.output_dir, "assets", new_md5ext)
 
         # Possibly don't reconvert the asset
         if path.isfile(save_path) and not self.config.RECONVERT_SOUNDS:
@@ -196,7 +198,7 @@ class Convert:
 
         # Verify the converted file exists
         if not path.isfile(save_path):
-            logger.error("Failed to convert svg '%s':\n%s\n%s\n",
+            logger.error("Failed to convert mp3 '%s':\n%s\n%s\n",
                          md5ext, cmd_str, result.stderr.rstrip())
             return md5ext
 

@@ -40,6 +40,12 @@ def main(args=None):
     return run()
 
 
+def cli(args=None):
+    """Run the command-line entry point and return a conventional exit code."""
+    result = main(args)
+    return 1 if result is False else 0
+
+
 def run(run_config=None):
     """
     Converts the project using the settings saved in config

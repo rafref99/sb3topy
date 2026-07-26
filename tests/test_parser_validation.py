@@ -8,10 +8,98 @@ from sb3topy.parser import naming, sanitizer
 from sb3topy.parser import typing as parser_typing
 from sb3topy.parser.prototypes import Prototype
 from sb3topy.parser.specmap import blockmap, data, mutations
+from sb3topy.parser.specmap import typing as specmap_typing
 from sb3topy.unpacker import extract
 
 
 class ParserValidationTests(unittest.TestCase):
+    def test_shadow_dropdown_input_infers_the_field_type(self):
+        target = SimpleNamespace(blocks={
+            "menu": {
+                "shadow": True,
+                "fields": {"MENU": ["random position", None]},
+            },
+        })
+
+        input_type = specmap_typing.get_input_type(target, [1, "menu"])
+
+        self.assertEqual(input_type, "str")
+
+    def test_show_hide_blocks_target_generated_monitor_names(self):
+        project_data = {
+            "targets": [{
+                "isStage": True,
+                "name": "Stage",
+                "variables": {"score-id": ["score", 0]},
+                "lists": {"items-id": ["items", []]},
+                "broadcasts": {},
+                "blocks": {
+                    "hat": {
+                        "opcode": "event_whenflagclicked",
+                        "next": "show_var",
+                        "parent": None,
+                        "inputs": {},
+                        "fields": {},
+                        "shadow": False,
+                        "topLevel": True,
+                    },
+                    "show_var": {
+                        "opcode": "data_showvariable",
+                        "next": "hide_var",
+                        "parent": "hat",
+                        "inputs": {},
+                        "fields": {"VARIABLE": ["score", "score-id"]},
+                        "shadow": False,
+                        "topLevel": False,
+                    },
+                    "hide_var": {
+                        "opcode": "data_hidevariable",
+                        "next": "show_list",
+                        "parent": "show_var",
+                        "inputs": {},
+                        "fields": {"VARIABLE": ["score", "score-id"]},
+                        "shadow": False,
+                        "topLevel": False,
+                    },
+                    "show_list": {
+                        "opcode": "data_showlist",
+                        "next": "hide_list",
+                        "parent": "hide_var",
+                        "inputs": {},
+                        "fields": {"LIST": ["items", "items-id"]},
+                        "shadow": False,
+                        "topLevel": False,
+                    },
+                    "hide_list": {
+                        "opcode": "data_hidelist",
+                        "next": None,
+                        "parent": "show_list",
+                        "inputs": {},
+                        "fields": {"LIST": ["items", "items-id"]},
+                        "shadow": False,
+                        "topLevel": False,
+                    },
+                },
+                "comments": {},
+                "currentCostume": 0,
+                "costumes": [],
+                "sounds": [],
+                "volume": 100,
+                "layerOrder": 0,
+            }],
+        }
+
+        code = project_parser.parse_project(
+            project_helpers.Project(project_data),
+            project_helpers.Manifest(),
+            config.snapshot_config(),
+        )
+
+        self.assertIn("monitors_show('var', 'var_score')", code)
+        self.assertIn("monitors_hide('var', 'var_score')", code)
+        self.assertIn("monitors_show('list', 'list_items')", code)
+        self.assertIn("monitors_hide('list', 'list_items')", code)
+
     def test_blockmap_requires_code_or_switch(self):
         with self.assertRaisesRegex(ValueError, "must have either code or a switch"):
             blockmap.BlockMap.from_dict(
@@ -148,6 +236,13 @@ class ParserValidationTests(unittest.TestCase):
         })
 
         self.assertEqual(code, "util.send_broadcast('update gui')")
+
+    def test_round_preserves_scratch_infinity_semantics(self):
+        code = data.BLOCKS["operator_round"].format_code({
+            "NUM": "div(1, 0)",
+        })
+
+        self.assertEqual(code, "scratch_round(div(1, 0))")
 
     def test_color_sensing_blocks_generate_runtime_calls(self):
         touching_color = data.BLOCKS["sensing_touchingcolor"].format_code({

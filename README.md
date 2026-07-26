@@ -1,101 +1,246 @@
-# sb3topy (Reworked)
+# sb3topy
 
-**Note: This is a reworked version of sb3topy featuring significant performance improvements, enhanced compatibility, and modernized code architecture.**
+[![Tests](https://github.com/rafref99/sb3topy/actions/workflows/tests.yml/badge.svg)](https://github.com/rafref99/sb3topy/actions/workflows/tests.yml)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg)](https://www.python.org/downloads/)
+[![License: BSD 3-Clause](https://img.shields.io/badge/License-BSD%203--Clause-blue.svg)](LICENSE)
 
-sb3topy is a tool which can convert [Scratch 3.0](https://scratch.mit.edu) projects into Python. The project is converted into a single file which can run using the sb3topy engine and Pygame. The engine files are automatically copied when the converter is run.
+![sb3topy preview](preview.png)
 
-## AI-Assisted Rework
-This project is being significantly improved and modernized with the assistance of **Junie**, an autonomous programmer powered by the **gemini-3-flash-preview** LLM (2026), and **Codex**, powered by **GPT-5** (2026). Codex/GPT-5 has been the most valuable AI assistant for the recent compatibility and runtime bug-fix work, including generated-code correctness, Scratch behavior matching, audio pitch tuning, rendering fixes, and regression tests. The AI assistance has been instrumental in implementing type hints, modernizing the GUI with CustomTkinter, optimizing the engine's core logic, improving project tooling, and hardening tests.
+Convert [Scratch 3](https://scratch.mit.edu/) projects into readable Python projects backed by a bundled Pygame runtime.
 
-## Key Improvements in this Rework
-- **Modernized Architecture:** Enhanced with type hints and a cleaner project structure.
-- **Improved Performance:** Optimized rendering and execution loop for smoother Scratch project playback.
-- **Enhanced Compatibility:** Ongoing work to support more blocks and Scratch extensions.
-- **Robust Testing:** Expanded test suite to ensure conversion accuracy.
+sb3topy extracts a local `.sb3` file, an exported ZIP, an already-extracted project directory, or a project downloaded from Scratch; converts its assets; translates supported blocks into Python; and creates a runnable project directory for Python 3.12.
 
-## Recent Reliability Fixes
-- The GUI Output tab now displays conversion logs and exception tracebacks while tasks run.
-- Manual conversion and example downloads now force a full conversion path, including engine copy and `project.py` generation.
-- Example downloads use a persistent `~/sb3topy_examples/` output folder when no output path is selected.
-- Download & Run reports missing `pygame` clearly, and generated projects run against their copied output `engine/` first.
-- GUI Download & Run launches generated projects in a separate Python process to avoid macOS Pygame display setup crashes from worker processes.
-- Generated projects initialize Scratch monitors after runtime sprite setup, avoiding startup crashes in Download & Run.
-- Generated projects cancel Scratch tasks and close the asyncio loop directly so the Pygame window can quit cleanly.
-- Homebrew Cairo is detected automatically on macOS so SVG costumes convert to PNGs instead of making Pygame load large SVGs at startup.
-- SVG costume conversion now preserves transparent backgrounds and cleans converter-created matte/edge artifacts.
-- The engine redraws transparent sprites over the stage correctly, including ghosted sprites and SVG costumes with transparent backgrounds.
-- Output folders are created automatically when converting to a new directory.
-- CLI-style calls such as `main.main(["sb3topy", "project.sb3", "out"])` are supported for integration tests and tooling.
-- Unsupported Scratch monitor types are skipped with warnings instead of stopping project conversion.
+> [!IMPORTANT]
+> sb3topy is beta software. Scratch compatibility is broad but incomplete, and projects that depend on unsupported extensions or exact Scratch scheduling may behave differently. Conversion produces executable Python, so only convert and run projects you trust.
 
-Currently, sb3topy is in Beta and may have bugs or missing features which could prevent some project from running correctly. In addition, there may be bugs which allow arbitrary Python code to run, so be cautious when running untrusted projects.
+## Highlights
 
-A full list of supported blocks can be found [here](docs/supported_blocks.md).
-
-## Quickstart
-
-1. Using Python 3.12, install the required packages (`pygame`, `requests`, `customtkinter`, and optionally `cairosvg`) with pip.
-
-   ```pip install -r requirements.txt```
-
-2. Run the GUI.
-
-    ```python run_gui.pyw```
-
-   On macOS, you can double-click `run_gui_macos.command`.
-   On Windows, double-click `run_gui_windows.cmd`.
-
-3. Pick an example and hit Download & Run.
-
-## Example Downloads
-
-GUI example projects are downloaded and converted into a persistent folder under `~/sb3topy_examples/`, which resolves to the current user's home directory, such as `/Users/your-username/sb3topy_examples/` on macOS. Each example gets its own subfolder named from the example title and Scratch project id.
-
-## Testing
-
-Run the test suite from the repository root. For development, install the package in editable mode with the test, GUI, and SVG extras first.
-
-```bash
-python3 -m pip install -e ".[dev,gui,svg]"
-python3 -m pytest -q
-```
+- Graphical interface for local projects, Scratch URLs, and curated examples
+- Command-line conversion for automation and development workflows
+- Generated `project.py` plus a local copy of the runtime engine
+- Concurrent asset downloads and conversion
+- SVG-to-PNG conversion through CairoSVG or a configurable external command
+- Pygame rendering, audio, pen, input, clones, broadcasts, and monitors
+- Configurable runtime timing, display, limits, optimizations, and debugging
+- Regression coverage for conversion, generated code, rendering, monitors, sanitization, and GUI helpers
 
 ## Requirements
 
-Before using sb3topy, you need to install a few Python packages using [pip](https://pypi.org/project/pip/). You can install all of them at once using [requirements.txt](requirements.txt).
+- CPython 3.12 (the package currently declares `>=3.12,<3.13`)
+- A platform supported by Python, Tk, and Pygame
+- Internet access when downloading Scratch projects, examples, or thumbnails
 
-| Package | Description | Mandatory |
-| :--- | :--- | :--- |
-| `pygame` | Used by the engine to run converted projects. | Yes |
-| `requests` | Used to download projects and example thumbnails. | Yes |
-| `customtkinter` | Used for the modern graphical user interface. | Yes |
-| `cairosvg` | Used to convert SVG files into PNGs. | Optional* |
+Core dependencies are Pygame, Requests, and NumPy. The GUI and SVG converter are provided as optional dependency groups:
 
-\* **Note on SVG Conversion:** `cairosvg` is optional but highly recommended if your Scratch project uses SVG costumes. If you don't want to install it, you can configure Inkscape as an alternative in the Assets tab of the GUI.
+| Extra | Packages | Purpose |
+| --- | --- | --- |
+| `gui` | CustomTkinter, tkinterdnd2 | Desktop interface and drag-and-drop support |
+| `svg` | CairoSVG | Recommended SVG costume conversion |
+| `dev` | pytest | Test suite |
 
-Note that Pygame 2+ is required to play MP3 files. MP3 files can optionally be converted using VLC player. To enable MP3 conversion or convert using a custom command, see the assets tab of the GUI.
+## Installation
 
-Note that CairoSVG may be difficult to install on some systems. See CairoSVG's instructions [here](https://cairosvg.org/documentation/). Inkscape can be used as an alternative, but it must be configured under the Assets tab of the GUI.
+Clone the repository and create a Python 3.12 virtual environment:
 
-Note that one of the examples, "The Taco Incident," does not contain any SVG costumes. If you want to get started without installing an SVG conversion tool, you should still be able to run this example. You can also manually convert every costume to bitmap to allow a project to run.
-
-Support for alternate SVG conversion tools with an easier installation process is being looked into.
-
-## Command Usage
-
+```bash
+git clone https://github.com/rafref99/sb3topy.git
+cd sb3topy
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e ".[gui,svg]"
 ```
-python -m sb3topy --help
-usage: __main__.py [-h] [-c [file]] [--gui] [-r] [PROJECT_PATH] [OUTPUT_PATH]
 
-Converts sb3 files to Python.
+On Windows, activate the environment with:
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+For converter and runtime dependencies only, install `-e .`. For development, install all relevant extras:
+
+```bash
+python -m pip install -e ".[dev,gui,svg]"
+```
+
+Alternatively, `python -m pip install -r requirements.txt` installs the complete runtime, GUI, and CairoSVG dependency set without installing sb3topy as a package. The included macOS and Windows launchers add `src/` to `PYTHONPATH` for this workflow.
+
+## Quick start
+
+### Graphical interface
+
+After an editable install, start the GUI with:
+
+```bash
+python -m sb3topy --gui
+```
+
+You can then:
+
+1. Choose a local `.sb3`/`.zip` file, an extracted project directory, or a Scratch project URL.
+2. Select an output directory.
+3. Choose **Convert and Run**.
+
+The Examples tab downloads converted examples to `~/sb3topy_examples/`, using a separate directory for each project. Existing examples can be launched again without downloading them.
+
+The repository also includes double-click launchers:
+
+- macOS: `run_gui_macos.command`
+- Windows: `run_gui_windows.cmd`
+
+Each launcher selects an available Python command, verifies that it is Python 3.12, checks the packages in `requirements.txt`, and offers to install anything missing.
+
+### Command line
+
+Convert a local project into a persistent output directory:
+
+```bash
+python -m sb3topy path/to/project.sb3 build/my-project
+```
+
+Convert and immediately run it:
+
+```bash
+python -m sb3topy -r path/to/project.sb3 build/my-project
+```
+
+An installed `sb3topy` command is also available:
+
+```bash
+sb3topy path/to/project.sb3 build/my-project
+```
+
+The local input may be an `.sb3` file, a compatible ZIP archive, or a directory containing `project.json` and its assets. Always provide an output path when you want to keep the generated project; omitting it uses a temporary directory.
+
+```text
+usage: sb3topy [-h] [-c [file]] [--gui] [-r] [PROJECT_PATH] [OUTPUT_PATH]
 
 positional arguments:
-  PROJECT_PATH  path to a sb3 project
-  OUTPUT_PATH   specifies an output directory
+  PROJECT_PATH  path to a Scratch project
+  OUTPUT_PATH   generated project directory
 
 options:
-  -h, --help    show this help message and exit
-  -c [file]     path to a config json, disables autoload
-  --gui         starts the graphical user interface
-  -r            automatically runs the project when done
+  -h, --help    show the help message
+  -c [file]     load a JSON configuration file and disable GUI autoload
+  --gui         start the graphical interface
+  -r            run the generated project after conversion
 ```
+
+Scratch URL downloads are available directly in the GUI. They can also be automated by setting `PROJECT_URL` and `OUTPUT_PATH` in a configuration file and running with `-c`.
+
+## Generated project
+
+A normal conversion produces:
+
+```text
+my-project/
+├── assets/          # extracted and converted costumes and sounds
+├── compatibility-report.json
+│                    # unsupported/limited blocks and missing assets
+├── engine/          # project-specific copy of the Pygame runtime
+│   ├── config.py    # generated runtime settings
+│   └── WARNING.txt
+└── project.py       # generated Python code
+```
+
+Run the output later from its own directory:
+
+```bash
+cd build/my-project
+python project.py
+```
+
+The converter replaces `engine/` by default so its code and generated configuration remain in sync. To preserve local engine changes, either set `OVERWRITE_ENGINE` to `false` or create `engine/DISABLE_OVERWRITE` before reconverting.
+
+## Configuration
+
+The GUI exposes the main converter and runtime settings. It can save them as JSON and optionally autoload `~/.sb3topy.json` on GUI startup.
+
+The CLI accepts a configuration file with `-c`:
+
+```json
+{
+  "CONVERT_COSTUMES": true,
+  "SVG_SCALE": 2,
+  "TARGET_FPS": 31,
+  "TURBO_MODE": false,
+  "OVERWRITE_ENGINE": true
+}
+```
+
+```bash
+python -m sb3topy -c settings.json project.sb3 build/project
+```
+
+Command-line project and output paths override values loaded from the file. Configuration covers asset verification and conversion, worker counts, parser optimizations, display and timing behavior, clone/list limits, logging, and generated-runtime debugging.
+
+## Asset conversion
+
+SVG costumes are converted through CairoSVG when available. If CairoSVG is not installed, sb3topy can use an external command such as Inkscape, configured in the GUI's Assets settings. Without either converter, the generated runtime falls back to Pygame's SVG loader, which may render at lower quality.
+
+Pygame 2 can play MP3 assets directly, so sound conversion is disabled by default. Optional MP3-to-WAV conversion can be enabled with a configurable external command; the default configuration targets VLC on Windows.
+
+## Compatibility and limitations
+
+The current runtime supports a substantial part of Scratch's standard block set, including variables and lists, custom blocks, monitors, clones, pen, sound effects, and many event/sensing behaviors. Compatibility is not yet exact.
+
+Known limitations include:
+
+- speech and thought blocks do not yet render on-stage bubbles;
+- microphone/loudness input and sprite drag mode are incomplete;
+- `ask and wait` uses blocking console input;
+- pixelate, mosaic, fisheye, and whirl effects are approximations and may look different from Scratch;
+- Music, Video Sensing, and other extensions have limited or no support;
+- event ordering, restart behavior, and warp timing can differ from Scratch in edge cases.
+
+See the [supported block matrix](docs/supported_blocks.md) for details and the [project backlog](backlog.md) for planned improvements. Each generated project also includes `compatibility-report.json`, which lists unsupported and limited blocks found during conversion.
+
+## Development
+
+Install the development dependencies and run the complete suite from the repository root:
+
+```bash
+python -m pip install -e ".[dev,gui,svg]"
+python -m pytest -q
+```
+
+The test configuration automatically adds `src/` to Python's import path. CI runs the suite on Python 3.12 with dummy SDL video and audio drivers.
+
+Repository structure:
+
+```text
+src/sb3topy/       converter, parser, configuration, packer, and GUI
+src/engine/        runtime copied into generated projects
+tests/             unit and headless integration tests
+docs/              block compatibility and implementation notes
+profile_converter.py
+                    conversion profiling utility
+```
+
+For parser and runtime internals, see [docs/specmap.md](docs/specmap.md) and [docs/engine.md](docs/engine.md).
+
+## Troubleshooting
+
+### `No module named sb3topy`
+
+Install the project with `python -m pip install -e ".[gui,svg]"`, or run a repository launcher that configures `PYTHONPATH`.
+
+### The GUI cannot start
+
+Confirm that the active interpreter is Python 3.12 and install the `gui` extra. Some Python distributions require Tk to be installed separately.
+
+### SVG costumes fail to convert
+
+Install the `svg` extra and any native Cairo libraries required by your platform, or configure Inkscape as the external SVG command. Conversion logs appear in the GUI Output tab.
+
+### A generated project reports that Pygame is missing
+
+Install Pygame into the same interpreter used to launch the generated `project.py`.
+
+## Contributing
+
+Bug reports and feature requests are welcome through the repository's issue templates. For compatibility bugs, include the Scratch project link or a minimal `.sb3`, the expected Scratch behavior, operating system, Python version, and Pygame version.
+
+## License
+
+sb3topy is distributed under the [BSD 3-Clause License](LICENSE).
