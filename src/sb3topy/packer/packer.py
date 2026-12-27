@@ -8,6 +8,8 @@ import logging
 import os
 import shutil
 import subprocess
+import tempfile
+from pathlib import Path
 import sys
 import importlib
 from multiprocessing import current_process
@@ -28,43 +30,42 @@ def save_code(manifest: project.Manifest, code: str):
 
     logger.info("Saving converted project to '%s'", save_path)
 
-    with open(save_path, 'w', encoding="utf-8", errors="ignore") as code_file:
-        code_file.write(code)
+    with tempfile.TemporaryDirectory(dir=manifest.output_dir) as temporary:
+        staged = Path(temporary, "project.py")
+        staged.write_text(code, encoding="utf-8")
+        staged.replace(save_path)
 
 
 def copy_engine(manifest: project.Manifest, packer_config=None):
-    """
-    Copies the engine files into the project's directory
-
-    If the engine files already exist, they will
-    """
-    if packer_config is None:
-        packer_config = config.snapshot_config()
-
-    # Get the path to copy from and to
-    read_dir = path.join(path.dirname(__file__), "..", "..", "engine")
-    save_dir = path.join(manifest.output_dir, "engine")
-
-    if path.isfile(path.join(save_dir, "DISABLE_OVERWRITE")):
-        logger.info(
-            "Did not copy engine files; 'DISABLE_OVERWRITE' file exists.")
+    """Prepare a fresh engine before replacing the previous one."""
+    packer_config = packer_config or config.snapshot_config()
+    source = Path(__file__).resolve().parents[2] / "engine"
+    destination = Path(manifest.output_dir, "engine")
+    if destination.exists() and (
+            (destination / "DISABLE_OVERWRITE").exists() or not packer_config.OVERWRITE_ENGINE):
+        logger.info("Preserving existing engine at '%s'", destination)
         return
+    if destination.resolve() == source or destination.is_symlink() or (
+            destination.exists() and not destination.is_dir()):
+        raise ValueError(f"Invalid engine destination: {destination}")
 
-    # Delete and copy the engine files
-    if path.isdir(save_dir):
-        if packer_config.OVERWRITE_ENGINE:
-            logger.info("Overwriting engine files at '%s'", save_dir)
-            shutil.rmtree(save_dir)
-            shutil.copytree(read_dir, save_dir, )
-            create_config(save_dir, packer_config)
-        else:
-            logger.info(
-                "Did not copy engine files; OVERWRITE_ENGINE disabled.")
-    else:
-        logger.info("Copying engine files to '%s'", save_dir)
-        shutil.copytree(read_dir, save_dir)
-        create_config(save_dir, packer_config)
+    with tempfile.TemporaryDirectory(dir=manifest.output_dir) as temporary:
+        staged = Path(temporary, "engine")
+        backup = Path(temporary, "previous")
+        shutil.copytree(source, staged, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        create_config(staged, packer_config)
+        _write_warning(staged)
+        if destination.exists():
+            destination.rename(backup)
+        try:
+            staged.rename(destination)
+        except OSError:
+            if backup.exists():
+                backup.rename(destination)
+            raise
 
+
+def _write_warning(save_dir):
     # Create a warning message
     warn_path = path.join(save_dir, "WARNING.txt")
     with open(warn_path, 'w') as warn_file:
@@ -74,7 +75,7 @@ def copy_engine(manifest: project.Manifest, packer_config=None):
             "existing files will be lost. If you want to prevent this from "
             "happening, set OVERWRITE_ENGINE to False in the configuration. "
             "Alternatively, you can create a file named 'DISABLE_OVERWRITE'"
-            "to disable modifying these files.\n"
+            " to disable modifying these files.\n"
         ))
 
 
@@ -107,6 +108,7 @@ def run_project(output_dir):
     if current_process().name != "MainProcess":
         return launch_project(output_dir)
 
+    output_dir = path.abspath(output_dir)
     old_cwd = os.getcwd()
     old_path = list(sys.path)
 
@@ -147,6 +149,7 @@ def launch_project(output_dir):
     This is used by the GUI worker. On macOS, creating a Pygame/Cocoa
     window from a multiprocessing worker can fail during display setup.
     """
+    output_dir = path.abspath(output_dir)
     project_path = path.join(output_dir, "project.py")
     if not path.isfile(project_path):
         logger.error("Could not run project; '%s' does not exist.", project_path)

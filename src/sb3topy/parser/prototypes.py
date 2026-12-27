@@ -75,7 +75,7 @@ class Prototype:
             clean_names_id[id_] = new_name
 
         self.name = clean_name
-        self.warp = warp or config.WARP_ALL
+        self.warp = warp or getattr(target, "config", config).WARP_ALL
         self.args = clean_names.dict
         self.args_aliases = clean_names_aliases
         self.args_id = clean_names_id

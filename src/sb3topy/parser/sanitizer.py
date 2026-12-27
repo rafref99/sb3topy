@@ -85,9 +85,19 @@ def cast_number(value: Any, default: Union[int, float] = 0) -> Union[int, float]
             return default
 
 
+def numeric_literal(value: Any, default=0) -> str:
+    """Emit a number as valid Python, including signed infinities."""
+    number = cast_number(value, default)
+    if isinstance(number, float) and math.isinf(number):
+        return "math.inf" if number > 0 else "-math.inf"
+    return repr(number)
+
+
 def valid_md5ext(md5ext: str) -> bool:
     """Verifies a md5ext path is valid"""
-    return re.fullmatch(r"[a-z0-9]{32}\.[a-z3]{3}", md5ext) is not None
+    return isinstance(md5ext, str) and re.fullmatch(
+        r"[0-9a-f]{32}\.(?:png|svg|jpe?g|bmp|mp3|wav)", md5ext
+    ) is not None
 
 
 def strip_pcodes(text: str) -> str:
@@ -109,11 +119,14 @@ def cast_literal(value: Any, to_type: str) -> str:
 
     # Try to cast a float
     if to_type == "float":
-        return str(cast_number(value))
+        return numeric_literal(value)
 
     # Try to cast and round an int
     if to_type == "int":
-        return str(round(cast_number(value)))
+        number = cast_number(value)
+        if isinstance(number, float) and not math.isfinite(number):
+            return "0"
+        return str(round(number))
 
     # Get the bool value
     if to_type == "bool":

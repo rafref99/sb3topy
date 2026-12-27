@@ -8,6 +8,7 @@ import logging
 import random
 from typing import Any, List as PyList, Union, TYPE_CHECKING
 
+from .. import config
 from ..operators import toint
 
 logger = logging.getLogger(__name__)
@@ -75,12 +76,13 @@ class List:
 
     def append(self, value: Any):
         """Add an item to list"""
-        self.list.append(value)
+        if not config.MAX_LIST or len(self.list) < config.MAX_LIST:
+            self.list.append(value)
 
     def insert(self, key: int, value: Any):
         """Insert an item in list"""
         index = key - 1
-        if 0 <= index <= len(self.list):
+        if 0 <= index <= len(self.list) and (not config.MAX_LIST or len(self.list) < config.MAX_LIST):
             self.list.insert(index, value)
 
     def insert2(self, key: Union[int, str], item: Any):

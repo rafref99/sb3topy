@@ -4,7 +4,7 @@ output.py
 Contains the Output tab of the GUI
 """
 
-import tkinter as tk
+from tkinter import filedialog
 import customtkinter as ctk
 
 import queue
@@ -67,16 +67,16 @@ class OutputFrame(ctk.CTkFrame):
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
 
-        # Output theme
-        self.font = ("Courier", 10)
-        # self.debug_tag() # Textbox tags work differently in CTk, for now we just use it as plain text or handle tags if supported
-        # Note: ctk.CTkTextbox doesn't support tags as easily as tk.Text.
-        # For simplicity in this modernization, we will focus on the look of the frame.
+        self.records = []
 
     def debug_tag(self):
-        """Configures debug text tags, shown/hidden"""
-        # CTkTextbox doesn't support tags/eliding as easily as tk.Text
-        pass
+        """Rebuild the visible log when the user toggles debug messages."""
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        for record in self.records:
+            self.handle_record(record)
+        self.text.see("end")
+        self.text.configure(state="disabled")
 
     def start_watching(self, process, log_queue):
         """Starts watching a queue for log records until process ends"""
@@ -85,6 +85,7 @@ class OutputFrame(ctk.CTkFrame):
         self.finished = False
         self.dead_polls = 0
         self.status.set("Running")
+        self.records.clear()
 
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
@@ -98,6 +99,8 @@ class OutputFrame(ctk.CTkFrame):
         Display and formats a log record. The internal Text widget
         must be set to the active state before calling this function
         """
+        if record.levelno == logging.DEBUG and not self.show_debug.get():
+            return
         levelname = record.levelname
         self.text.insert("end", f"[{levelname}] {record.getMessage()}\n")
         if record.exc_info:
@@ -121,22 +124,27 @@ class OutputFrame(ctk.CTkFrame):
 
         self.text.configure(state="normal")
 
-        while True:
+        for _ in range(200):
             try:
                 record = self.queue.get_nowait()
             except queue.Empty:
                 break
 
-            if record is None:
+            if isinstance(record, bool):
                 self.finished = True
-            else:
-                self.handle_record(record)
+                self.status.set("Complete" if record else "Failed")
+                break
+            self.records.append(record)
+            self.handle_record(record)
+        else:
+            self.text.configure(state="disabled")
+            self.after(1, self.update_loop)
+            return
 
         self.text.see("end")
         self.text.configure(state="disabled")
 
         if self.finished:
-            self.status.set("Complete")
             return
 
         if self.process.is_alive():
@@ -162,7 +170,7 @@ class OutputFrame(ctk.CTkFrame):
 
     def export_log(self):
         """Save the current log to a file"""
-        path = tk.filedialog.asksaveasfilename(
+        path = filedialog.asksaveasfilename(
             defaultextension=".txt",
             filetypes=[("Text File", "*.txt"),
                        ("Log File", "*.log"),
@@ -171,7 +179,7 @@ class OutputFrame(ctk.CTkFrame):
         if not path:
             return
 
-        with open(path, 'w') as file:
+        with open(path, "w", encoding="utf-8") as file:
             file.write('\n'.join(
                 self.text.get('1.0', 'end').splitlines()
             ))

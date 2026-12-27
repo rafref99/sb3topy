@@ -1,38 +1,13 @@
-"""
-convert.py
-
-Handles the conversion of assets from unsupported formats, such as svg
-and mp3, to supported formats, such as png and wav.
-
-The conversion is run with multiple threads, each of which calls a
-a command in a subprocess to convert the asset.
-
-The conversion is intended to run with Inkscape or cairosvg for svgs
-and VLC for mp3s, but other tools which can be run with a command
-should work as well.
-
-It is not necessary to convert mp3s to wav when using Pygame 2+, but it
-may a good idea since, according to the Pygame docs, mp3 support is
-limited and can crash with certain formats on some systems.
-
-
-
-
-
-
-
-TODO Better fallback support.
-"""
+"""Convert SVG costumes and, optionally, MP3 sounds to runtime assets."""
 
 import logging
 import shlex
 import shutil
-import subprocess
-from multiprocessing import pool
+from concurrent.futures import ThreadPoolExecutor
 from os import path
 
 from .. import config, project
-from . import convert_svg
+from . import assets, convert_svg
 
 __all__ = ('convert_assets', 'Convert')
 
@@ -54,57 +29,33 @@ class Convert:
         self.config = convert_config or config.snapshot_config()
         self.output_dir = manifest.output_dir
 
-        workers = pool.ThreadPool(self.config.CONVERT_THREADS)
-        logger.debug("Created %i worker threads for asset conversion.",
-                     self.config.CONVERT_THREADS)
-
-        # Treat a timeout of 0 as no timeout
-        self.convert_timeout = self.config.CONVERT_TIMEOUT
-        if self.convert_timeout == 0 or isinstance(self.convert_timeout, str):
-            self.convert_timeout = None
-
-        # Get an SVG conversion function
+        self.convert_timeout = float(self.config.CONVERT_TIMEOUT or 0) or None
         self.convert_svg_func = None
-        if self.config.CONVERT_COSTUMES:
+
+        svgs = [name for name, source in manifest.costumes.items()
+                if source and name.endswith(".svg")]
+        if self.config.CONVERT_COSTUMES and svgs:
             self.convert_svg_func = convert_svg.get_svg_function(self.config)
-
-        # Convert the SVGs
-        if self.convert_svg_func:
-            if self.convert_svg_func.use_workers:
-                # Convert using multiple threads
-                manifest.costumes.update(workers.imap_unordered(
-                    self.convert_costume, manifest.costumes.keys()))
+            if self.convert_svg_func:
+                self._convert(manifest.costumes, svgs, self.convert_costume,
+                              self.convert_svg_func.use_workers)
             else:
-                # Convert using a single thread
-                manifest.costumes.update(map(
-                    self.convert_costume, manifest.costumes.keys()))
-        else:
-            logger.warning((
-                "Costume conversion is disabled. "
-                "Pygame SVG support will be used instead. "
-                "Pygame does not have support for adjusting the DPI "
-                "of images, so SVGs will be a bit blurry."
-            ))
+                logger.warning("Using Pygame for SVG rendering.")
 
-        # Convert all sounds
-        if self.config.CONVERT_SOUNDS:
-            # Verify the conversion method is available
+        if self.config.CONVERT_SOUNDS and manifest.sounds:
             command = shlex.split(self.config.MP3_COMMAND)
-            if shutil.which(command[0]) is None:
-                logger.error((
-                    "MP3 conversion is enabled but '%s' "
-                    "does not appear to be installed."),
-                    command[0]
-                )
-
-            # Convert the sounds
+            if command and shutil.which(command[0]):
+                self._convert(manifest.sounds, list(manifest.sounds.items()), self.convert_sound, True)
             else:
-                manifest.sounds.update(workers.imap_unordered(
-                    self.convert_sound, manifest.sounds.items()))
+                logger.error("MP3 converter is unavailable. Keeping original sounds.")
 
-        # Close the pool of workers
-        workers.close()
-        workers.join()
+    def _convert(self, assets, items, convert, parallel):
+        """Create workers only for converters that can run concurrently."""
+        if parallel and len(items) > 1:
+            with ThreadPoolExecutor(max_workers=int(self.config.CONVERT_THREADS)) as pool:
+                assets.update(pool.map(convert, items))
+        else:
+            assets.update(map(convert, items))
 
     def convert_costume(self, md5ext):
         """
@@ -123,7 +74,7 @@ class Convert:
         ext = md5ext.rpartition('.')[2]
 
         # Convert SVG assets
-        if ext == "svg":
+        if ext == "svg" and path.isfile(path.join(self.output_dir, "assets", md5ext)):
             new_md5ext = self.convert_svg(md5ext)
 
         # If the output file doesn't exist, use a fallback
@@ -152,9 +103,6 @@ class Convert:
         if ext == "mp3":
             filename = self.convert_mp3(filename)
 
-        # if filename is None:
-        #     filename = self.fallback_sound(md5ext)
-
         return md5ext, filename
 
     def convert_mp3(self, md5ext):
@@ -174,35 +122,9 @@ class Convert:
                 "Skipping conversion of mp3 '%s' (already converted)", md5ext)
             return new_md5ext
 
-        # Get the conversion command
-        cmd_str = self.config.MP3_COMMAND.format(
-            INPUT=shlex.quote(asset_path),
-            OUTPUT=shlex.quote(save_path)
-        )
-
-        # Attempt to run the command
-        try:
-            logger.debug("Converting mp3 '%s' to wav", md5ext)
-            result = subprocess.run(shlex.split(cmd_str), check=True, capture_output=True,
-                                    text=True, timeout=self.convert_timeout)
-
-        except subprocess.CalledProcessError as error:
-            logger.error("Failed to convert mp3 '%s':\n%s\n%s\n",
-                         md5ext, cmd_str, error.stderr.rstrip())
-            return md5ext
-
-        except subprocess.TimeoutExpired:
-            logger.error(
-                "Failed to convert mp3 '%s': Timeout expired.", md5ext)
-            return md5ext
-
-        # Verify the converted file exists
-        if not path.isfile(save_path):
-            logger.error("Failed to convert mp3 '%s':\n%s\n%s\n",
-                         md5ext, cmd_str, result.stderr.rstrip())
-            return md5ext
-
-        return new_md5ext
+        if assets.run_converter(self.config.MP3_COMMAND, asset_path, save_path, self.convert_timeout):
+            return new_md5ext
+        return md5ext
 
     def convert_svg(self, md5ext):
         """Converts an svg asset to png"""

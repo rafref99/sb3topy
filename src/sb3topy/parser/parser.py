@@ -5,10 +5,10 @@ Orchestrates the job of parsing the project.json
 """
 
 import logging
-from typing import Dict, List, Any, Optional, Tuple, Union
+from typing import Dict, Any, Optional, Tuple
 
 from .. import config, project as project_helpers
-from . import sanitizer, specmap, targets, linter, ast_generator
+from . import sanitizer, specmap, targets, linter
 from .specmap import codemap
 from .variables import Variables
 
@@ -43,6 +43,7 @@ class Parser:
         self.targets = targets.Targets(self.config)
         self.manifest = manifest
         self.project = project
+        self._active_blocks = set()
 
     def parse(self):
         """Parses the sb3 and returns Python code"""
@@ -60,7 +61,11 @@ class Parser:
                 if converted is None
             ),
         }
-        project_helpers.save_compatibility_report(results, self.manifest)
+
+        fallback = sorted(name for name, converted in self.manifest.costumes.items()
+                          if converted and converted.endswith("-fallback.png"))
+        if fallback:
+            results["assets"]["fallback_costumes"] = fallback
 
         # Run the first parsing pass
         self.first_pass()
@@ -68,8 +73,12 @@ class Parser:
         # Run the second parsing pass
         self.second_pass()
 
-        # Run the final parsing pass
-        return self.third_pass()
+        # Validate once in context. Re-parsing every nested expression and
+        # statement separately was expensive and could miss invalid modules.
+        code = self.third_pass()
+        compile(code, "project.py", "exec", dont_inherit=True)
+        project_helpers.save_compatibility_report(results, self.manifest)
+        return code
 
     def first_pass(self):
         """
@@ -119,19 +128,18 @@ class Parser:
         """
         logger.info("Generating Python code...")
 
-        code = codemap.file_header() + "\n\n\n"
+        sections = [codemap.file_header()]
 
         for target in self.targets:
             self.target = target
-            code = code + self.parse_target(target) + "\n\n\n"
+            sections.append(self.parse_target(target))
 
         # Parse monitors
         monitors_code = codemap.parse_monitors(
             self.project.get('monitors', []), self.targets)
 
-        code = code + "\n\n" + codemap.file_footer(monitors_code) + "\n"
-
-        return code
+        sections.append(codemap.file_footer(monitors_code))
+        return "\n\n\n".join(sections) + "\n"
 
     def parse_target(self, target: targets.Target):
         """Converts a sb3 target dict into the code for a Python class"""
@@ -165,85 +173,59 @@ class Parser:
 
         # Verify the block is a known hat
         if specmap.is_hat(block):
-            stack = self.parse_stack(blockid)
-            return stack[1]
-
-        # TODO Add hats to identifiers
+            try:
+                return self.parse_stack(blockid)[1]
+            finally:
+                # A procedure with no body never enters a nested parse_stack.
+                self.target.prototype = None
 
         logger.debug("Skipping topLevel block '%s' with opcode '%s'",
                      blockid, block['opcode'])
         return ""
 
     def parse_stack(self, blockid: str, parent_block: Optional[Dict[str, Any]] = None) -> Tuple[str, str]:
-        """
-        Parses a stack/input into Python code using AST-based generation.
-        """
+        """Emit a chain of blocks without modifying the source project."""
+        statements = []
+        chain = []
+        return_type = "stack"
+        try:
+            while blockid is not None:
+                if blockid in self._active_blocks:
+                    raise ValueError(f"Cyclic block reference in {self.target['name']}: {blockid}")
+                self._active_blocks.add(blockid)
+                chain.append(blockid)
+                source = self.target.blocks[blockid]
+                # Hat and custom-block mutations rewrite fields, inputs and next.
+                block = dict(source, fields=source["fields"].copy(), inputs=source["inputs"].copy())
+                blockmap = specmap.get_blockmap(block, self.target)
+                args = {name: ("field", field) for name, field in block["fields"].items()}
+                args.update({
+                    name: specmap.parse_input(self.target.blocks, value)
+                    for name, value in block["inputs"].items()
+                })
+                parsed = {
+                    name: self.parse_arg(name, args, end_type, block)
+                    for name, end_type in blockmap.args.items()
+                }
+                statements.append(blockmap.format_code(parsed))
+                return_type = blockmap.return_type
+                blockid = block["next"]
+        finally:
+            self._active_blocks.difference_update(chain)
 
-        ast_gen = ast_generator.ASTGenerator()
-        block = self.target.blocks[blockid]
-        last_blockmap = None
+        if (parent_block and specmap.is_loop(parent_block) and return_type == "stack"):
+            statements.append(codemap.yield_())
 
-        while block:
-            # Get the conversion map
-            blockmap = specmap.get_blockmap(block, self.target)
-            last_blockmap = blockmap
-
-            # Get fields
-            args = {}
-            for name in block['fields']:
-                args[name] = 'field', block['fields'][name]
-
-            # Get inputs
-            for name, value in block['inputs'].items():
-                args[name] = specmap.parse_input(self.target.blocks, value)
-
-            # Parse each argument using the blockmap
-            clean_args = {}
-            for name, end_type in blockmap.args.items():
-                clean_args[name] = self.parse_arg(name, args, end_type, block)
-                if not isinstance(clean_args[name], str):
-                    raise TypeError(
-                        f"Parsed arg '{name}' for opcode "
-                        f"'{block['opcode']}' must be str, got "
-                        f"{type(clean_args[name]).__name__}")
-
-            # Create the code for the block
-            # For now, we still use the formatted string but parse it into AST
-            # This allows us to gradually transition while improving robustness.
-            formatted_code = blockmap.format_code(clean_args)
-            ast_gen.add_statement(formatted_code)
-
-            # Get the next block
-            block = self.target.blocks.get(block['next'])
-
-        # If the parent block is a loop, yield
-        if parent_block and specmap.is_loop(parent_block) and \
-            last_blockmap and last_blockmap.return_type == 'stack' and not \
-                (self.target.prototype and self.target.prototype.warp):
-            ast_gen.add_statement(codemap.yield_())
-
-        # At the end of a procedure definition, clear the target's prototype
-        if parent_block and specmap.is_procedure(parent_block):
-            self.target.prototype = None
-
-        # Determine the return type of the stack (from the last block)
-        return_type = last_blockmap.return_type if last_blockmap else 'stack'
-
-        # Get the compiled code from the AST generator
-        code = ast_gen.get_code()
-
-        return return_type, code.strip()
+        return return_type, "\n".join(statements).strip()
 
     def parse_arg(self, name, args, end_type, block):
-        """
-        Ensures the type of an input matches
-        the type expected by the blockmap.
-
-        Returns an AST node representing the argument.
-        """
-
+        """Return source for an input, preserving the original grouping."""
         # Get the unparsed value and type from args
         start_type, value = args.get(name, ('none', "None"))
+
+        # A forever/repeat-until block with an empty body must still yield.
+        if start_type == "none" and end_type == "stack" and specmap.is_loop(block):
+            return codemap.yield_()
 
         # An unparsed block
         if start_type == 'blockid':
@@ -274,16 +256,6 @@ class Parser:
             # Put a runtime cast wrapper around a block
             value = sanitizer.cast_wrapper(value, start_type, end_type)
 
-        # If the start_type is 'stack', we should not attempt to parse it as an expression
-        if start_type == 'stack':
-            # For stacks, we return the value directly.
-            # In the future, we should probably return a list of AST nodes.
-            return value
-
-        # Verify the result is valid Python, but keep the original string.
-        # ast.unparse() can remove outer parentheses that are meaningful once
-        # this expression is embedded into a larger Scratch expression.
-        ast_generator.expression_to_ast(value)
         return value
 
     def parse_field(self, value, end_type, args):

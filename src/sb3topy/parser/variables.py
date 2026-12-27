@@ -10,7 +10,6 @@ TODO Are names such as 'x position' are still marked as universals?
 import logging
 from typing import Dict
 
-from .. import config
 from . import sanitizer, specmap, typing
 from .naming import Identifiers
 
@@ -76,7 +75,7 @@ class Variable:
     def get_type(self):
         """Gets the type of a variable"""
         # Force the type to be numeric if changed
-        if self.is_changed and config.CHANGED_NUM_CAST:
+        if self.is_changed and self.node.config.CHANGED_NUM_CAST:
             # Decide between int and float
             if self.node.known_type == 'int':
                 return 'int'
@@ -87,7 +86,7 @@ class Variable:
 
     def get_list_type(self):
         """Gets the class which should be used for a list"""
-        if config.LIST_TYPES and not self.is_modified:
+        if self.node.config.LIST_TYPES and not self.is_modified:
             return "StaticList"
         return "List"
 

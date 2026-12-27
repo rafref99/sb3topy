@@ -44,7 +44,7 @@ class AssetConversionTests(unittest.TestCase):
             with open(os.path.join(assets_dir, expected), "wb") as sound_file:
                 sound_file.write(b"wav")
 
-            with mock.patch("sb3topy.unpacker.convert.subprocess.run") as run:
+            with mock.patch("subprocess.run") as run:
                 converted = converter.convert_mp3(md5ext)
 
             self.assertEqual(converted, expected)

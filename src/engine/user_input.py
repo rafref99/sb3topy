@@ -28,17 +28,16 @@ class Inputs:
         self.f3_down = False
 
         self.pressed_keys = set()
+        self._key_names = {}
+
+    @staticmethod
+    def _key_name(event):
+        return (config.KEY_MAP.get(event.key) or getattr(event, "unicode", "")
+                or pg.key.name(event.key)).lower()
 
     def e_keydown(self, util, event):
         """Handles a keydown event"""
-        # Get a name for the key
-        key = config.KEY_MAP.get(event.key)
-        if key is None:
-            key = event.__dict__.get('unicode')
-            if key is None:
-                key = pg.key.name(event.key)
-            else:
-                key = key.lower()
+        key = self._key_names.setdefault(event.key, self._key_name(event))
 
         # Add the key to the key list
         if not self.pressed_keys:
@@ -54,19 +53,11 @@ class Inputs:
 
     def e_keyup(self, event):
         """Handles a keyup event"""
-        # Get a name for the key
-        key = config.KEY_MAP.get(event.key)
-        if key is None:
-            key = event.__dict__.get('unicode')
-            if key is None:
-                key = pg.key.name(event.key)
-            else:
-                key = key.lower()
-
-        # Remove the key from the key list
-        self.pressed_keys.discard(key)
-        if len(self.pressed_keys) == 1: # Just any
-            self.pressed_keys.clear()
+        # KEYUP may carry a different Unicode value after releasing Shift.
+        self._key_names.pop(event.key, None)
+        self.pressed_keys = set(self._key_names.values())
+        if self.pressed_keys:
+            self.pressed_keys.add("any")
 
         # Handle hotkeys
         if event.key == pg.K_F3:
@@ -81,10 +72,11 @@ class Inputs:
         self.e_mousemotion(util.display, sprites, event)
 
         # Mouse down only for button 1
-        if event.button == 1:
-            self.mouse_down = True
-            if sprites.monitors_mouse_down(util.display, event.pos):
-                return
+        if event.button != 1:
+            return
+        self.mouse_down = True
+        if sprites.monitors_mouse_down(util.display, event.pos):
+            return
 
         # Check for a clicked sprite
         point = event.pos
@@ -117,10 +109,9 @@ class Inputs:
     def e_mousemotion(self, display, sprites, event):
         """Updates mouse position"""
         xpos, ypos = event.pos
-        self.mouse_x = round((xpos - display.rect.x) /
-                             display.scale - 240)
-        self.mouse_y = round(
-            180 - (ypos - display.rect.y)/display.scale)
+        width, height = config.STAGE_SIZE
+        self.mouse_x = round((xpos - display.rect.x) / display.scale - width / 2)
+        self.mouse_y = round(height / 2 - (ypos - display.rect.y) / display.scale)
         sprites.monitors_mouse_motion(display, event.pos)
 
     def e_mousewheel(self, display, sprites, event):
@@ -132,10 +123,10 @@ class Inputs:
 
     def hotkey(self, util, event):
         """Checks for hotkeys with KEYDOWN events"""
-        if event.key == pg.K_F10:
+        if event.key == pg.K_F10 and config.TURBO_HOTKEY:
             config.TURBO_MODE = not config.TURBO_MODE
 
-        elif event.key == pg.K_F11:
+        elif event.key == pg.K_F11 and config.FULLSCREEN_HOTKEY:
             util.display.toggle_fullscreen()
             util.runtime.render.dirty_all()
 
@@ -146,7 +137,7 @@ class Inputs:
             else:
                 util.runtime.running = False
 
-        elif event.key == pg.K_F3:
+        elif event.key == pg.K_F3 and config.DEBUG_HOTKEYS:
             self.f3_down = True
 
         elif self.f3_down:

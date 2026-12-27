@@ -3,7 +3,6 @@ targets.py
 
 Handles targets
 
-TODO Consider adding a cache to get_parent_hat
 """
 
 import logging
@@ -102,6 +101,8 @@ class Target:
         self.clean_name = name
         self.blocks: Dict[str, Any] = target['blocks']
         self.hats: List[Tuple[str, Dict[str, Any]]] = []
+        self.config = self.digraph.config
+        self._parent_hats = {}
 
         self.vars = Variables(name, target['isStage'])
         for varid, (var_name, *_rest) in target.get('variables', {}).items():
@@ -214,9 +215,16 @@ class Target:
         Returns the hat block the passed block is a child of or None if
         the block is part of a stack without a hat.
         """
-        while block:
-            if specmap.is_hat(block):
+        chain = set()
+        while block and not specmap.is_hat(block):
+            parent = block.get("parent")
+            if parent in self._parent_hats:
+                block = self._parent_hats[parent]
                 break
-            block = self.blocks.get(block.get('parent')) # type: ignore
-        
+            if parent in chain:
+                raise ValueError(f"Cyclic parent reference in {self.target['name']}: {parent}")
+            chain.add(parent)
+            block = self.blocks.get(parent)
+
+        self._parent_hats.update(dict.fromkeys(chain, block))
         return block

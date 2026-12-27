@@ -8,10 +8,13 @@ import logging
 import os
 import shlex
 import shutil
-import subprocess
+import tempfile
+from xml.etree.ElementTree import ParseError
+from functools import partial
 from os import path
 
 from .. import config
+from . import assets
 
 logger = logging.getLogger(__name__)
 
@@ -33,11 +36,6 @@ def get_svg_function(svg_config=None):
             return func
         logger.warning(
             "Attempting to import cairosvg for SVG support.")
-
-    # Try to use pyvips
-    # func = _convert_svg_pyvips()
-    # if func is not None:
-    #     return func
 
     # Try to use cairosvg
     func = _convert_svg_cairo(svg_config)
@@ -98,59 +96,18 @@ def _convert_svg_cairo(svg_config):
                 "Skipping conversion of %s, already converted.", md5ext)
             return filename
 
-        logger.debug("Converting %s to PNG using a cariosvg.", md5ext)
-
-        # Convert the svg
+        # Publish only a complete PNG. A failed render must not poison the cache.
         try:
-            cairosvg.svg2png(url=svg_path, write_to=png_path,
-                             scale=svg_config.SVG_SCALE)
-            normalize_png_alpha(png_path)
-
-        # Handle an unexpected error
-        except ValueError:
-            logger.exception(
-                "Failed to convert SVG %s with cairosvg:", md5ext)
-
+            with tempfile.TemporaryDirectory(dir=output_dir) as tmp:
+                rendered = path.join(tmp, filename)
+                cairosvg.svg2png(url=svg_path, write_to=rendered, scale=svg_config.SVG_SCALE)
+                normalize_png_alpha(rendered)
+                os.replace(rendered, png_path)
+        except (ValueError, ParseError, OSError, OverflowError) as exc:
+            logger.warning("Using a blank costume for %s (%s)", md5ext, exc)
             return None
         return filename
 
-    return convert_svg
-
-
-def _convert_svg_pyvips():
-    """
-    Attempts to import cairosvg and return a function
-    which uses cairosvg to convert an SVG to a PNG.
-    """
-    try:
-        import pyvips
-    except ImportError:
-        return None
-    except OSError:
-        logger.warning("Package pyvips is not installed correctly.")
-        return None
-
-    @uses_workers(True)
-    def convert_svg(svg_path, output_dir, md5ext):
-        # Get the output path
-        filename = f"{md5ext.rpartition('.')[0]}-svg-{config.SVG_SCALE}x.png"
-        png_path = path.join(output_dir, filename)
-
-        # Verify the file hasn't already been converted
-        if not config.RECONVERT_IMAGES and path.isfile(png_path):
-            logger.debug(
-                "Skipping conversion of %s, already converted.", md5ext)
-            return filename
-
-        logger.debug("Converting %s to PNG using a pyvips.", md5ext)
-
-        # Convert the SVG
-        pyvips.Image.svgload(
-            svg_path, memory=True, scale=config.SVG_SCALE
-        ).pngsave(png_path)
-        normalize_png_alpha(png_path)
-
-        return filename
     return convert_svg
 
 
@@ -160,16 +117,16 @@ def _convert_svg_cmd(svg_config):
     function which uses the command to convert an SVG to a PNG.
     """
     # Verify the command exists
-    prog = shlex.split(svg_config.SVG_COMMAND)[0]
-    if shutil.which(prog) is None:
+    command = shlex.split(svg_config.SVG_COMMAND)
+    prog = command[0] if command else ""
+    if not prog or shutil.which(prog) is None:
         logger.error((
             "SVG conversion with a command is enabled "
             "but '%s' does not appear to be installed."),
             prog
         )
         return None
-    return lambda svg_path, output_dir, md5ext: convert_svg_cmd(
-        svg_path, output_dir, md5ext, svg_config)
+    return uses_workers(True)(partial(convert_svg_cmd, svg_config=svg_config))
 
 
 @uses_workers(True)
@@ -193,38 +150,12 @@ def convert_svg_cmd(svg_path, output_dir, md5ext, svg_config=None):
 
     logger.debug("Converting %s to PNG using a command.", md5ext)
 
-    # Get the conversion command
-    cmd_str = svg_config.SVG_COMMAND.format(
-        INPUT=shlex.quote(svg_path),
-        OUTPUT=shlex.quote(png_path),
-        DPI=svg_config.BASE_DPI*svg_config.SVG_SCALE,
-        SCALE=svg_config.SVG_SCALE
+    success = assets.run_converter(
+        svg_config.SVG_COMMAND, svg_path, png_path, svg_config.CONVERT_TIMEOUT,
+        postprocess=normalize_png_alpha,
+        DPI=svg_config.BASE_DPI * svg_config.SVG_SCALE, SCALE=svg_config.SVG_SCALE,
     )
-
-    # Attempt to run the command
-    try:
-        result = subprocess.run(shlex.split(cmd_str), check=True, capture_output=True,
-                                text=True, timeout=svg_config.CONVERT_TIMEOUT)
-
-    # Command gave an error
-    except subprocess.CalledProcessError as error:
-        logger.error("Failed to convert svg '%s':\n%s\n%s\n",
-                     md5ext, cmd_str, error.stderr.rstrip())
-        return None
-
-    # Command timed out
-    except subprocess.TimeoutExpired:
-        logger.error(
-            "Failed to convert svg %s: Timeout expired.", md5ext)
-        return None
-
-    # Verify the command created a file
-    if not path.isfile(png_path):
-        logger.error("Failed to save svg %s:\n%s\n%s\n",
-                     md5ext, cmd_str, result.stderr.rstrip())
-        return None
-    normalize_png_alpha(png_path)
-    return filename
+    return filename if success else None
 
 
 @uses_workers(True)
@@ -260,47 +191,50 @@ def normalize_png_alpha(png_path):
     except ImportError:
         return
 
+    import numpy as np
+
     try:
-        source_image = Image.open(png_path)
-        original_mode = source_image.mode
-        image = source_image.convert("RGBA")
+        with Image.open(png_path) as source:
+            original_mode = source.mode
+            image = source.convert("RGBA")
     except OSError:
-        logger.exception("Failed to normalize alpha for '%s':", png_path)
+        logger.exception("Failed to normalize alpha for '%s'", png_path)
         return
 
-    alpha = image.getchannel("A")
-    if "A" not in original_mode or alpha.getextrema() == (255, 255):
+    if image.getchannel("A").getextrema() == (255, 255):
         _clear_uniform_edge_background(image)
 
-    pixels = image.load()
-    width, height = image.size
-    edge_updates = {}
+    pixels = np.array(image)
+    # Dilate the visibility mask by one pixel horizontally and vertically.
+    # Only the outer ring needs RGB samples, even on a large empty canvas.
+    visible = pixels[:, :, 3] != 0
+    horizontal = visible.copy()
+    horizontal[:, 1:] |= visible[:, :-1]
+    horizontal[:, :-1] |= visible[:, 1:]
+    edge = horizontal.copy()
+    edge[1:] |= horizontal[:-1]
+    edge[:-1] |= horizontal[1:]
+    edge &= ~visible
+    y, x = np.nonzero(edge)
+    if y.size:
+        # Transparent neighbors have zero weight. Keep the original alpha,
+        # and round half to even just like Python's round().
+        sums = np.zeros((y.size, 3), dtype=np.uint16)
+        counts = np.zeros(y.size, dtype=np.uint8)
+        height, width = visible.shape
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                if not (dx or dy):
+                    continue
+                ny, nx = y + dy, x + dx
+                valid = (ny >= 0) & (ny < height) & (nx >= 0) & (nx < width)
+                valid[valid] = visible[ny[valid], nx[valid]]
+                sums[valid] += pixels[ny[valid], nx[valid], :3]
+                counts[valid] += 1
+        pixels[y, x, :3] = np.rint(sums / counts[:, None])
 
-    for y in range(height):
-        for x in range(width):
-            if pixels[x, y][3] != 0:
-                continue
-
-            neighbors = []
-            for nx in range(max(0, x - 1), min(width, x + 2)):
-                for ny in range(max(0, y - 1), min(height, y + 2)):
-                    if nx == x and ny == y:
-                        continue
-                    red, green, blue, pixel_alpha = pixels[nx, ny]
-                    if pixel_alpha:
-                        neighbors.append((red, green, blue))
-
-            if neighbors:
-                edge_updates[(x, y)] = tuple(
-                    round(sum(color[index] for color in neighbors) / len(neighbors))
-                    for index in range(3)
-                )
-
-    for (x, y), color in edge_updates.items():
-        pixels[x, y] = (*color, 0)
-
-    if edge_updates or original_mode != "RGBA":
-        image.save(png_path)
+    if y.size or original_mode != "RGBA":
+        Image.fromarray(pixels).save(png_path)
 
 
 def _clear_uniform_edge_background(image):
@@ -316,6 +250,10 @@ def _clear_uniform_edge_background(image):
 
     background = max(set(corner_colors), key=corner_colors.count)
     if corner_colors.count(background) < 3:
+        return
+
+    # Blank or solid costumes must remain solid.
+    if all(low == high for low, high in image.getextrema()):
         return
 
     stack = []

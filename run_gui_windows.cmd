@@ -43,7 +43,7 @@ if defined PYTHONPATH (
 )
 
 set "MISSING_PACKAGES="
-%PYTHON_BIN% -c "import importlib.util, sys; packages={'pygame':'pygame','requests':'requests','customtkinter':'customtkinter','tkinterdnd2':'tkinterdnd2','CairoSVG':'cairosvg'}; missing=[name for name, module in packages.items() if importlib.util.find_spec(module) is None]; print(' '.join(missing)); sys.exit(1 if missing else 0)" > "%TEMP%\sb3topy_missing_packages.txt"
+%PYTHON_BIN% -c "import importlib.util, sys; packages={'pygame':'pygame','numpy':'numpy','Pillow':'PIL','requests':'requests','customtkinter':'customtkinter','tkinterdnd2':'tkinterdnd2','CairoSVG':'cairosvg'}; missing=[name for name, module in packages.items() if importlib.util.find_spec(module) is None]; print(' '.join(missing)); sys.exit(1 if missing else 0)" > "%TEMP%\sb3topy_missing_packages.txt"
 if errorlevel 1 (
     set /p MISSING_PACKAGES=<"%TEMP%\sb3topy_missing_packages.txt"
     del "%TEMP%\sb3topy_missing_packages.txt" >nul 2>nul

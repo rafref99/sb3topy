@@ -37,7 +37,10 @@ class Runtime:
         pg.init()
 
         # Set mixer channels
-        pg.mixer.set_num_channels(config.AUDIO_CHANNELS)
+        if pg.mixer.get_init():
+            pg.mixer.set_num_channels(config.AUDIO_CHANNELS)
+        else:
+            logging.warning("No audio device available. Continuing silently.")
 
         # Get the loop clock
         self.clock = pg.time.Clock()
@@ -65,6 +68,14 @@ class Runtime:
         """
         if self.display.fullscreen:
             self.display.toggle_fullscreen()
+        Costumes._cache.clear()
+        Costumes._transform_cache.clear()
+        Sounds._cache.clear()
+        Sounds._pitch_cache.clear()
+        Sounds._all_sounds.clear()
+        for target in self.sprites.targets.values():
+            target.clones.clear()
+        self.sprites.stage._clones.clear()
         pg.quit()
 
     async def main_loop(self):
@@ -251,10 +262,7 @@ class Sprites:
 
         # Update monitors
         for monitor in self.monitors:
-            try:
-                monitor.update(display, self.util)
-            except TypeError:
-                monitor.update(display)
+            monitor.update(display, self.util)
 
     def monitors_show(self, m_type, name):
         """Shows a monitor"""
@@ -326,7 +334,7 @@ def start_program(setup=None):
         for task in pending:
             task.cancel()
         if pending:
-            loop.run_until_complete(asyncio.sleep(0))
+            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
         loop.close()
         asyncio.set_event_loop(None)
         if runtime:

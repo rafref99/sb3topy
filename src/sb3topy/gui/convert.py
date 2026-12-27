@@ -229,23 +229,6 @@ class ConvertFrame(ctk.CTkFrame):
         self.app.setvar("JSON_SHA", False)
         self.app.setvar("PARSE_PROJECT", True)
         self.app.setvar("COPY_ENGINE", True)
-        self.app.write_config()
+        if self.app.write_config() is False:
+            return
         self.app.run_main()
-
-    # def browse_zip(self):
-    #     """Show a dialog to select the output zip path"""
-    #     path = filedialog.asksaveasfilename(
-    #         defaultextension=".zip",
-    #         filetypes=[("ZIP Files", "*.zip"),
-    #                    ("All Files", "*.*")])
-    #     if path:
-    #         self.zip_path.set(path)
-
-    # def browse_exe(self):
-    #     """Show a dialog to select the output exe path"""
-    #     path = filedialog.asksaveasfilename(
-    #         defaultextension=".exe",
-    #         filetypes=[("EXE Files", "*.exe"),
-    #                    ("All Files", "*.*")])
-    #     if path:
-    #         self.exe_path.set(path)

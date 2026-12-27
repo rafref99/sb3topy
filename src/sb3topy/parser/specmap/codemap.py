@@ -19,16 +19,14 @@ REPORTER_MONITORS = {
     "motion_yposition": ("y position", "ypos"),
     "motion_direction": ("direction", "direction"),
     "sensing_timer": ("timer", "timer"),
+    "sound_volume": ("volume", "volume"),
 }
 
 
 def create_header(target: targets.Target) -> str:
     """Creates code between "class ...:" and "def __init__" """
 
-    comment = '"""Sprite ' + \
-        sanitizer.quote_string(target['name']).strip('"') + '"""'
-
-    return comment
+    return repr(f"Sprite {target['name']}")
 
 
 def file_header() -> str:
@@ -77,16 +75,16 @@ def create_init(target: targets.Target, manifest: Any) -> str:
         "self.shown = {visible}\n"
         "self.pen = Pen(self)"
     ).format(
-        xpos=target.get('x', 0),
-        ypos=target.get('y', 0),
-        direction=target.get('direction', 90),
-        draggable=target.get('draggable', False),
-        tempo=target.get('tempo', 60),
+        xpos=sanitizer.numeric_literal(target.get('x'), 0),
+        ypos=sanitizer.numeric_literal(target.get('y'), 0),
+        direction=sanitizer.numeric_literal(target.get('direction'), 90),
+        draggable=bool(target.get('draggable', False)),
+        tempo=sanitizer.numeric_literal(target.get('tempo'), 60),
         video_state=sanitizer.quote_string(target.get('videoState', 'off')),
-        video_transparency=target.get('videoTransparency', 50),
+        video_transparency=sanitizer.numeric_literal(target.get('videoTransparency'), 50),
         tts_language=("None" if target.get('textToSpeechLanguage') is None
                       else sanitizer.quote_string(target.get('textToSpeechLanguage'))),
-        visible=target.get('visible', True)
+        visible=bool(target.get('visible', True))
     ) + "\n\n"
 
     costumes = parse_costumes(target, manifest.costumes) + "\n\n"
@@ -131,20 +129,15 @@ def parse_costumes(target: targets.Target, assets: Dict[str, str]) -> str:
     for costume in target['costumes']:
         name = sanitizer.quote_string(costume['name'])
 
-        # Get the validated and modified md5ext from assets
-        if costume['md5ext'] not in assets:
-            logger.error("Missing costume asset '%s'", costume['md5ext'])
-            costumes.append("{'name': " + name + "}")
-            continue
-        md5ext = assets[costume['md5ext']] or costume['md5ext']
+        md5ext = assets.get(costume["md5ext"])
 
         # Get the bitmap scale for converted svgs
-        if "-svg" in md5ext:
+        if md5ext and "-svg" in md5ext:
             scale = int(re.search(r"-svg-(\d+)x", md5ext)[1])
-            costume['rotationCenterX'] *= scale
-            costume['rotationCenterY'] *= scale
+            center_scale = scale
         else:
-            scale = int(costume.get('bitmapResolution', 2))
+            scale = int(costume.get('bitmapResolution', 2)) or 1
+            center_scale = 1
 
         # Create the costume dict
         costumes.append((
@@ -156,10 +149,10 @@ def parse_costumes(target: targets.Target, assets: Dict[str, str]) -> str:
             "}}"
         ).format(
             name=name,
-            path=sanitizer.quote_string(md5ext),
+            path=repr(md5ext),
             center=(
-                int(costume['rotationCenterX']),
-                int(costume['rotationCenterY'])
+                int(costume.get('rotationCenterX', 0) * center_scale),
+                int(costume.get('rotationCenterY', 0) * center_scale)
             ),
             scale=scale
         ))
@@ -173,7 +166,7 @@ def parse_costumes(target: targets.Target, assets: Dict[str, str]) -> str:
         "   {costume}, {size}, {rotation}, {costumes})"
     ).format(
         costume=int(target['currentCostume']),
-        size=target.get('size', 100),
+        size=sanitizer.numeric_literal(target.get('size'), 100),
         rotation=sanitizer.quote_string(target.get('rotationStyle')),
         costumes=costumes
     )
@@ -188,11 +181,7 @@ def parse_sounds(target: targets.Target, assets: Dict[str, str]) -> str:
         name = sanitizer.quote_string(sound['name'])
 
         # Get the validated and modified md5ext from assets
-        if sound['md5ext'] not in assets:
-            logger.error("Missing sound asset '%s'", sound['md5ext'])
-            sounds.append("{'name': " + name + "}")
-            continue
-        md5ext = assets[sound['md5ext']] or sound['md5ext']
+        md5ext = assets.get(sound["md5ext"])
 
         sounds.append((
             "{{\n"
@@ -201,7 +190,7 @@ def parse_sounds(target: targets.Target, assets: Dict[str, str]) -> str:
             "}}"
         ).format(
             name=name,
-            path=sanitizer.quote_string(md5ext)
+            path=repr(md5ext)
         ))
 
     # Create the sounds list string
@@ -318,11 +307,11 @@ def parse_monitors(monitors: List[Dict[str, Any]], targets: targets.Targets) -> 
                 name=sanitizer.quote_string(target.vars.local_ids.get(monitor['params']['LIST'], monitor['params']['LIST'])),
                 target=clean_target,
                 varname=sanitizer.quote_string(var.clean_name),
-                x=monitor['x'],
-                y=monitor['y'],
-                width=monitor['width'],
-                height=monitor['height'],
-                visible=monitor['visible']
+                x=sanitizer.numeric_literal(monitor['x']),
+                y=sanitizer.numeric_literal(monitor['y']),
+                width=sanitizer.numeric_literal(monitor['width']),
+                height=sanitizer.numeric_literal(monitor['height']),
+                visible=bool(monitor['visible'])
             ))
         elif 'VARIABLE' in monitor['params']:
             # Variable monitor
@@ -336,12 +325,12 @@ def parse_monitors(monitors: List[Dict[str, Any]], targets: targets.Targets) -> 
                 name=sanitizer.quote_string(target.vars.local_ids.get(monitor['params']['VARIABLE'], monitor['params']['VARIABLE'])),
                 target=clean_target,
                 varname=sanitizer.quote_string(var.clean_name),
-                x=monitor['x'],
-                y=monitor['y'],
-                visible=monitor['visible'],
+                x=sanitizer.numeric_literal(monitor['x']),
+                y=sanitizer.numeric_literal(monitor['y']),
+                visible=bool(monitor['visible']),
                 mode=sanitizer.quote_string(monitor['mode']),
-                slider_min=monitor.get('sliderMin', 0),
-                slider_max=monitor.get('sliderMax', 100),
+                slider_min=sanitizer.numeric_literal(monitor.get('sliderMin')),
+                slider_max=sanitizer.numeric_literal(monitor.get('sliderMax'), 100),
             ))
         elif monitor.get('opcode') in REPORTER_MONITORS:
             reporter_name, reporter_attr = REPORTER_MONITORS[monitor['opcode']]
@@ -354,9 +343,9 @@ def parse_monitors(monitors: List[Dict[str, Any]], targets: targets.Targets) -> 
                 name=sanitizer.quote_string(reporter_name),
                 target=clean_target,
                 reporter=sanitizer.quote_string(reporter_attr),
-                x=monitor['x'],
-                y=monitor['y'],
-                visible=monitor['visible'],
+                x=sanitizer.numeric_literal(monitor['x']),
+                y=sanitizer.numeric_literal(monitor['y']),
+                visible=bool(monitor['visible']),
                 mode=sanitizer.quote_string(monitor.get('mode', 'default')),
             ))
         else:

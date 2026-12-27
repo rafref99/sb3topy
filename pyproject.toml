@@ -23,6 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 gui = [
     "customtkinter>=5.2",
+    "Pillow>=9",
     "tkinterdnd2>=0.4",
 ]
 svg = [
@@ -38,6 +39,7 @@ all = [
     "pygame>=2.0.0",
     "requests>=2.31",
     "customtkinter>=5.2",
+    "Pillow>=9",
     "tkinterdnd2>=0.4",
     "CairoSVG>=2.7",
     "numpy",

@@ -1,17 +1,12 @@
-"""
-app.py
+"""Manage the converter window, configuration and background worker."""
 
-Contains the gui app
-
-TODO export config
-"""
-
-# from ctypes import windll
 from pathlib import Path
+from tkinter import messagebox
 
 import customtkinter as ctk
 
 from .. import config, main
+from ..config.config import all_defaults
 from .convert import ConvertFrame
 from .examples import ExamplesFrame
 from .output import OutputFrame
@@ -19,7 +14,6 @@ from .settings import SettingsFrame
 from .sidebar import Sidebar
 from . import style
 
-# windll.shcore.SetProcessDpiAwareness(True)
 ctk.set_appearance_mode("System")
 ctk.set_default_color_theme("blue")
 
@@ -54,7 +48,6 @@ class App(_BaseWindow):
         self.scale = 1.0
 
         # Create config variables
-        self.init_config()
         self.read_config()
 
         self.mode = ctk.StringVar()
@@ -77,9 +70,6 @@ class App(_BaseWindow):
         self.rowconfigure(0, minsize=300, weight=1)
 
         self.mode.set(config.DEFAULT_GUI_TAB)
-
-        # config.config.set_all(1)
-        # self.read_config()
 
     def _apply_icon(self):
         """Set the window icon from the repo root icon asset."""
@@ -112,307 +102,74 @@ class App(_BaseWindow):
             self.output.switch_to()
         elif mode == "settings":
             self.settings.grid()
+            self.settings.switch()
 
-    def init_config(self):
-        """Creates config variables"""
-        # Unsorted
-        ctk.BooleanVar(self, name="AUTORUN")
-        ctk.Variable(self, name="JSON_SHA")
-        ctk.BooleanVar(self, name="CONVERT_ASSETS")
-        ctk.BooleanVar(self, name="PARSE_PROJECT")
-        ctk.BooleanVar(self, name="COPY_ENGINE")
-        ctk.StringVar(self, name="CONFIG_PATH")
-        ctk.BooleanVar(self, name="AUTOLOAD_CONFIG")
-
-        # General / Paths
-        ctk.StringVar(self, name="OUTPUT_PATH")
-        ctk.StringVar(self, name="PROJECT_PATH")
-        ctk.StringVar(self, name="PROJECT_URL")
-
-        # Assets / Extraction
-        ctk.BooleanVar(self, name="VERIFY_ASSETS")
-        ctk.BooleanVar(self, name="FRESHEN_ASSETS")
-        ctk.BooleanVar(self, name="RECONVERT_SOUNDS")
-        ctk.BooleanVar(self, name="RECONVERT_IMAGES")
-
-        # Assets / Workers
-        ctk.IntVar(self, name="DOWNLOAD_THREADS")
-        ctk.IntVar(self, name="CONVERT_THREADS")
-        ctk.IntVar(self, name="CONVERT_TIMEOUT")
-
-        # Assets / SVGs
-        ctk.BooleanVar(self, name="USE_SVG_CMD")
-        ctk.StringVar(self, name="SVG_COMMAND")
-        ctk.IntVar(self, name="SVG_SCALE")
-        # ctk.IntVar(self, name="SVG_DPI")
-        ctk.BooleanVar(self, name="CONVERT_COSTUMES")
-
-        # Assets / MP3s
-        ctk.BooleanVar(self, name="CONVERT_SOUNDS")
-        ctk.StringVar(self, name="MP3_COMMAND")
-
-        # Optimizations / Basic
-        ctk.BooleanVar(self, name="LEGACY_LISTS")
-        ctk.BooleanVar(self, name="VAR_TYPES")
-        ctk.BooleanVar(self, name="ARG_TYPES")
-        ctk.BooleanVar(self, name="LIST_TYPES")
-
-        # Optimizations / Advanced
-        ctk.BooleanVar(self, name="DISABLE_ANY_CAST")
-        ctk.BooleanVar(self, name="AGGRESSIVE_NUM_CAST")
-        ctk.BooleanVar(self, name="CHANGED_NUM_CAST")
-        ctk.BooleanVar(self, name="DISABLE_STR_CAST")
-        ctk.BooleanVar(self, name="DISABLE_INT_CAST")
-
-        # Project / Timings
-        ctk.IntVar(self, name="TARGET_FPS")
-        ctk.BooleanVar(self, name="TURBO_MODE")
-        ctk.IntVar(self, name="WORK_TIME_INV")
-        ctk.DoubleVar(self, name="WARP_TIME")
-
-        # Project / Display
-        ctk.IntVar(self, name="STAGE_WIDTH")
-        ctk.IntVar(self, name="STAGE_HEIGHT")
-        ctk.IntVar(self, name="DISPLAY_WIDTH")
-        ctk.IntVar(self, name="DISPLAY_HEIGHT")
-        ctk.BooleanVar(self, name="ALLOW_RESIZE")
-        ctk.BooleanVar(self, name="SCALED_DISPLAY")
-        ctk.IntVar(self, name="FS_SCALE")
-
-        # Project / Title
-        ctk.BooleanVar(self, name="DYNAMIC_TITLE")
-        ctk.StringVar(self, name="TITLE")
-
-        # Project / Audio
-        ctk.IntVar(self, name="AUDIO_CHANNELS")
-        ctk.IntVar(self, name="MASTER_VOLUME")
-
-        # Project / Limits
-        ctk.IntVar(self, name="MAX_CLONES")
-        ctk.IntVar(self, name="MAX_LIST")
-
-        # Project / Hotkeys
-        ctk.BooleanVar(self, name="TURBO_HOTKEY")
-        ctk.BooleanVar(self, name="FULLSCREEN_HOTKEY")
-        ctk.BooleanVar(self, name="DEBUG_HOTKEYS")
-
-        # Project / Miscellaneous
-        ctk.BooleanVar(self, name="DRAW_FPS")
-        ctk.StringVar(self, name="USERNAME")
-        ctk.StringVar(self, name="RANDOM_SEED")
-
-        # Debug / Debug
-        ctk.IntVar(self, name="LOG_LEVEL")
-        ctk.BooleanVar(self, name="DEBUG_JSON")
-        ctk.BooleanVar(self, name="FORMAT_JSON")
-        ctk.BooleanVar(self, name="OVERWRITE_ENGINE")
-
-    def run_main(self):
+    def run_main(self, run_config=None):
         """Runs the converter with the current config"""
         self.mode.set("output")
-        process, queue = main.run_mp()
+        if self.output.process is not None and not self.output.finished:
+            messagebox.showinfo("Conversion running", "Wait for the current conversion to finish.",
+                                parent=self)
+            return
+        process, queue = main.run_mp(run_config)
         self.output.start_watching(process, queue)
 
     def read_config(self):
-        """
-        Loads values from the config module into variables of this Tk.
-
-        re.sub('tk.+name="(.+)"', r'self.setvar("\1", config.\1)', text)
-        """
-        # Unsorted
-        self.setvar("AUTORUN", config.AUTORUN)
-        self.setvar("JSON_SHA", config.JSON_SHA)
-        self.setvar("CONVERT_ASSETS", config.CONVERT_ASSETS)
-        self.setvar("PARSE_PROJECT", config.PARSE_PROJECT)
-        self.setvar("COPY_ENGINE", config.COPY_ENGINE)
-        self.setvar("CONFIG_PATH", config.CONFIG_PATH)
-        self.setvar("AUTOLOAD_CONFIG", config.AUTOLOAD_CONFIG)
-
-        # General / Paths
-        self.setvar("OUTPUT_PATH", config.OUTPUT_PATH)
-        self.setvar("PROJECT_PATH", config.PROJECT_PATH)
-        self.setvar("PROJECT_URL", config.PROJECT_URL)
-
-        # Assets / Extraction
-        self.setvar("VERIFY_ASSETS", config.VERIFY_ASSETS)
-        self.setvar("FRESHEN_ASSETS", config.FRESHEN_ASSETS)
-        self.setvar("RECONVERT_SOUNDS", config.RECONVERT_SOUNDS)
-        self.setvar("RECONVERT_IMAGES", config.RECONVERT_IMAGES)
-
-        # Assets / Workers
-        self.setvar("DOWNLOAD_THREADS", config.DOWNLOAD_THREADS)
-        self.setvar("CONVERT_THREADS", config.CONVERT_THREADS)
-        self.setvar("CONVERT_TIMEOUT", config.CONVERT_TIMEOUT)
-
-        # Assets / SVGs
-        self.setvar("USE_SVG_CMD", config.USE_SVG_CMD)
-        self.setvar("SVG_COMMAND", config.SVG_COMMAND)
-        self.setvar("SVG_SCALE", config.SVG_SCALE)
-        # self.setvar("SVG_DPI", config.SVG_DPI)
-        self.setvar("CONVERT_COSTUMES", config.CONVERT_COSTUMES)
-
-        # Assets / MP3s
-        self.setvar("CONVERT_SOUNDS", config.CONVERT_SOUNDS)
-        self.setvar("MP3_COMMAND", config.MP3_COMMAND)
-
-        # Optimizations / Basic
-        self.setvar("LEGACY_LISTS", config.LEGACY_LISTS)
-        self.setvar("VAR_TYPES", config.VAR_TYPES)
-        self.setvar("ARG_TYPES", config.ARG_TYPES)
-        self.setvar("LIST_TYPES", config.LIST_TYPES)
-        self.setvar("SOLO_BROADCASTS", config.SOLO_BROADCASTS)
-        self.setvar("WARP_ALL", config.WARP_ALL)
-
-        # Optimizations / Advanced
-        self.setvar("DISABLE_ANY_CAST", config.DISABLE_ANY_CAST)
-        self.setvar("AGGRESSIVE_NUM_CAST", config.AGGRESSIVE_NUM_CAST)
-        self.setvar("CHANGED_NUM_CAST", config.CHANGED_NUM_CAST)
-        self.setvar("DISABLE_STR_CAST", config.DISABLE_STR_CAST)
-        self.setvar("DISABLE_INT_CAST", config.DISABLE_INT_CAST)
-
-        # Project / Timings
-        self.setvar("TARGET_FPS", config.TARGET_FPS)
-        self.setvar("TURBO_MODE", config.TURBO_MODE)
-        self.setvar("WORK_TIME_INV", config.WORK_TIME_INV)
-        self.setvar("WARP_TIME", config.WARP_TIME)
-
-        # Project / Display
-        self.setvar("STAGE_WIDTH", config.STAGE_WIDTH)
-        self.setvar("STAGE_HEIGHT", config.STAGE_HEIGHT)
-        self.setvar("DISPLAY_WIDTH", config.DISPLAY_WIDTH)
-        self.setvar("DISPLAY_HEIGHT", config.DISPLAY_HEIGHT)
-        self.setvar("ALLOW_RESIZE", config.ALLOW_RESIZE)
-        self.setvar("SCALED_DISPLAY", config.SCALED_DISPLAY)
-        self.setvar("FS_SCALE", config.FS_SCALE)
-
-        # Project / Title
-        self.setvar("DYNAMIC_TITLE", config.DYNAMIC_TITLE)
-        self.setvar("TITLE", config.TITLE)
-
-        # Project / Audio
-        self.setvar("AUDIO_CHANNELS", config.AUDIO_CHANNELS)
-        self.setvar("MASTER_VOLUME", config.MASTER_VOLUME * 100)
-
-        # Project / Limits
-        self.setvar("MAX_CLONES", config.MAX_CLONES)
-        self.setvar("MAX_LIST", config.MAX_LIST)
-
-        # Project / Hotkeys
-        self.setvar("TURBO_HOTKEY", config.TURBO_HOTKEY)
-        self.setvar("FULLSCREEN_HOTKEY", config.FULLSCREEN_HOTKEY)
-        self.setvar("DEBUG_HOTKEYS", config.DEBUG_HOTKEYS)
-
-        # Project / Miscellaneous
-        self.setvar("DRAW_FPS", config.DRAW_FPS)
-        self.setvar("USERNAME", config.USERNAME)
-        self.setvar(
-            "RANDOM_SEED",
-            "" if config.RANDOM_SEED is None else config.RANDOM_SEED)
-
-        # Debug / Debug
-        self.setvar("LOG_LEVEL", config.LOG_LEVEL)
-        self.setvar("DEBUG_JSON", config.DEBUG_JSON)
-        self.setvar("FORMAT_JSON", config.FORMAT_JSON)
-        self.setvar("OVERWRITE_ENGINE", config.OVERWRITE_ENGINE)
+        """Populate named Tk variables, converting GUI-specific units once."""
+        for name in GUI_SETTINGS:
+            value = getattr(config, name)
+            if name == "MASTER_VOLUME":
+                value = round(value * 100)
+            if value is None:
+                value = False if name == "AUTOLOAD_CONFIG" else ""
+            self.setvar(name, value)
 
     def write_config(self):
-        """
-        Writes values from variables of this Tk to the config module.
+        """Validate all fields before changing any converter settings."""
+        values = {}
+        for name in GUI_SETTINGS:
+            raw = self.getvar(name)
+            try:
+                values[name] = setting_value(name, raw)
+            except (TypeError, ValueError, OverflowError):
+                messagebox.showerror("Invalid setting", f"Check the value of {name}.", parent=self)
+                return False
+        config.set_config(values)
+        return True
 
-        re.sub('tk.+name="(.+)".+', r'self.setvar("\1", config.\1)', text)
-        """
-        # Unsorted
-        config.AUTORUN = tkbool(self.getvar("AUTORUN"))
-        config.JSON_SHA = self.getvar("JSON_SHA")
-        config.CONVERT_ASSETS = tkbool(self.getvar("CONVERT_ASSETS"))
-        config.PARSE_PROJECT = tkbool(self.getvar("PARSE_PROJECT"))
-        config.COPY_ENGINE = tkbool(self.getvar("COPY_ENGINE"))
-        config.CONFIG_PATH = self.getvar("CONFIG_PATH")
-        config.AUTOLOAD_CONFIG = tkbool(self.getvar("AUTOLOAD_CONFIG"))
 
-        # General / Paths
-        config.OUTPUT_PATH = self.getvar("OUTPUT_PATH")
-        config.PROJECT_PATH = self.getvar("PROJECT_PATH")
-        config.PROJECT_URL = self.getvar("PROJECT_URL")
+# The same names drive both directions. Tcl returns strings for edited entries
+# even when the initial value was an integer or a floating-point number.
+GUI_SETTINGS = """
+    AUTORUN JSON_SHA CONVERT_ASSETS PARSE_PROJECT COPY_ENGINE CONFIG_PATH AUTOLOAD_CONFIG
+    OUTPUT_PATH PROJECT_PATH PROJECT_URL VERIFY_ASSETS FRESHEN_ASSETS RECONVERT_SOUNDS
+    RECONVERT_IMAGES DOWNLOAD_THREADS CONVERT_THREADS CONVERT_TIMEOUT USE_SVG_CMD SVG_COMMAND
+    SVG_SCALE CONVERT_COSTUMES CONVERT_SOUNDS MP3_COMMAND LEGACY_LISTS VAR_TYPES
+    ARG_TYPES LIST_TYPES SOLO_BROADCASTS WARP_ALL DISABLE_ANY_CAST AGGRESSIVE_NUM_CAST
+    CHANGED_NUM_CAST DISABLE_STR_CAST DISABLE_INT_CAST TARGET_FPS TURBO_MODE WORK_TIME_INV
+    WARP_TIME STAGE_WIDTH STAGE_HEIGHT DISPLAY_WIDTH DISPLAY_HEIGHT ALLOW_RESIZE
+    SCALED_DISPLAY FS_SCALE DYNAMIC_TITLE TITLE AUDIO_CHANNELS MASTER_VOLUME MAX_CLONES
+    MAX_LIST TURBO_HOTKEY FULLSCREEN_HOTKEY DEBUG_HOTKEYS DRAW_FPS USERNAME RANDOM_SEED
+    LOG_LEVEL DEBUG_JSON FORMAT_JSON OVERWRITE_ENGINE
+""".split()
 
-        # Assets / Extraction
-        config.VERIFY_ASSETS = tkbool(self.getvar("VERIFY_ASSETS"))
-        config.FRESHEN_ASSETS = tkbool(self.getvar("FRESHEN_ASSETS"))
-        config.RECONVERT_SOUNDS = tkbool(self.getvar("RECONVERT_SOUNDS"))
-        config.RECONVERT_IMAGES = tkbool(self.getvar("RECONVERT_IMAGES"))
 
-        # Assets / Workers
-        config.DOWNLOAD_THREADS = self.getvar("DOWNLOAD_THREADS")
-        config.CONVERT_THREADS = self.getvar("CONVERT_THREADS")
-        config.CONVERT_TIMEOUT = self.getvar("CONVERT_TIMEOUT")
-
-        # Assets / SVGs
-        config.USE_SVG_CMD = tkbool(self.getvar("USE_SVG_CMD"))
-        config.SVG_COMMAND = self.getvar("SVG_COMMAND")
-        config.SVG_SCALE = self.getvar("SVG_SCALE")
-        # config.SVG_DPI = self.getvar("SVG_DPI")
-        config.CONVERT_COSTUMES = tkbool(self.getvar("CONVERT_COSTUMES"))
-
-        # Assets / MP3s
-        config.CONVERT_SOUNDS = tkbool(self.getvar("CONVERT_SOUNDS"))
-        config.MP3_COMMAND = self.getvar("MP3_COMMAND")
-
-        # Optimizations / Basic
-        config.LEGACY_LISTS = tkbool(self.getvar("LEGACY_LISTS"))
-        config.VAR_TYPES = tkbool(self.getvar("VAR_TYPES"))
-        config.ARG_TYPES = tkbool(self.getvar("ARG_TYPES"))
-        config.LIST_TYPES = tkbool(self.getvar("LIST_TYPES"))
-        config.SOLO_BROADCASTS = tkbool(self.getvar("SOLO_BROADCASTS"))
-        config.WARP_ALL = tkbool(self.getvar("WARP_ALL"))
-
-        # Optimizations / Advanced
-        config.DISABLE_ANY_CAST = tkbool(self.getvar("DISABLE_ANY_CAST"))
-        config.AGGRESSIVE_NUM_CAST = tkbool(self.getvar("AGGRESSIVE_NUM_CAST"))
-        config.CHANGED_NUM_CAST = tkbool(self.getvar("CHANGED_NUM_CAST"))
-        config.DISABLE_STR_CAST = tkbool(self.getvar("DISABLE_STR_CAST"))
-        config.DISABLE_INT_CAST = tkbool(self.getvar("DISABLE_INT_CAST"))
-
-        # Project / Timings
-        config.TARGET_FPS = self.getvar("TARGET_FPS")
-        config.TURBO_MODE = tkbool(self.getvar("TURBO_MODE"))
-        config.WORK_TIME_INV = self.getvar("WORK_TIME_INV")
-        config.WARP_TIME = self.getvar("WARP_TIME")
-
-        # Project / Display
-        config.STAGE_WIDTH = self.getvar("STAGE_WIDTH")
-        config.STAGE_HEIGHT = self.getvar("STAGE_HEIGHT")
-        config.DISPLAY_WIDTH = self.getvar("DISPLAY_WIDTH")
-        config.DISPLAY_HEIGHT = self.getvar("DISPLAY_HEIGHT")
-        config.ALLOW_RESIZE = tkbool(self.getvar("ALLOW_RESIZE"))
-        config.SCALED_DISPLAY = tkbool(self.getvar("SCALED_DISPLAY"))
-        config.FS_SCALE = self.getvar("FS_SCALE")
-
-        # Project / Title
-        config.DYNAMIC_TITLE = tkbool(self.getvar("DYNAMIC_TITLE"))
-        config.TITLE = self.getvar("TITLE")
-
-        # Project / Audio
-        config.AUDIO_CHANNELS = self.getvar("AUDIO_CHANNELS")
-        config.MASTER_VOLUME = int(self.getvar("MASTER_VOLUME")) / 100
-
-        # Project / Limits
-        config.MAX_CLONES = self.getvar("MAX_CLONES")
-        config.MAX_LIST = self.getvar("MAX_LIST")
-
-        # Project / Hotkeys
-        config.TURBO_HOTKEY = tkbool(self.getvar("TURBO_HOTKEY"))
-        config.FULLSCREEN_HOTKEY = tkbool(self.getvar("FULLSCREEN_HOTKEY"))
-        config.DEBUG_HOTKEYS = tkbool(self.getvar("DEBUG_HOTKEYS"))
-
-        # Project / Miscellaneous
-        config.USERNAME = self.getvar("USERNAME")
-        config.RANDOM_SEED = optional_int(self.getvar("RANDOM_SEED"))
-
-        # Debug / Debug
-        config.LOG_LEVEL = int(self.getvar("LOG_LEVEL"))
-        config.DEBUG_JSON = tkbool(self.getvar("DEBUG_JSON"))
-        config.FORMAT_JSON = tkbool(self.getvar("FORMAT_JSON"))
-        config.OVERWRITE_ENGINE = tkbool(self.getvar("OVERWRITE_ENGINE"))
+def setting_value(name, value):
+    if name == "RANDOM_SEED":
+        return optional_int(value)
+    if name == "MASTER_VOLUME":
+        return max(0, min(100, int(value))) / 100
+    if name == "JSON_SHA":
+        return None if value in ("", "0", 0) else value
+    default = all_defaults[name]
+    if isinstance(default, bool):
+        return tkbool(value)
+    parsed = type(default)(value)
+    if name in {"STAGE_WIDTH", "STAGE_HEIGHT", "DISPLAY_WIDTH", "DISPLAY_HEIGHT",
+                "SVG_SCALE", "CONVERT_THREADS", "DOWNLOAD_THREADS", "WORK_TIME_INV",
+                "FS_SCALE", "AUDIO_CHANNELS"} and parsed <= 0:
+        raise ValueError(name)
+    return parsed
 
 
 def tkbool(value):

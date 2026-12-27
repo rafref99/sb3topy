@@ -231,7 +231,6 @@ class GeneralSettings(ctk.CTkFrame):
 
         self.config_path = ctk.StringVar(app, name="CONFIG_PATH")
         self.autoload = ctk.BooleanVar(app, name="AUTOLOAD_CONFIG")
-        self.autoload.set(True)
 
         # If autoload is None, config_path is not None
         self.autoload_saved = config.AUTOLOAD_CONFIG
@@ -337,8 +336,8 @@ class GeneralSettings(ctk.CTkFrame):
         else:
             self.type_guessing.set(2)
 
-        self.list_limit.set(self.app.getvar("MAX_LIST"))
-        self.clone_limit.set(self.app.getvar("MAX_CLONES"))
+        self.list_limit.set(bool(int(self.app.getvar("MAX_LIST") or 0)))
+        self.clone_limit.set(bool(int(self.app.getvar("MAX_CLONES") or 0)))
 
     def config_changed(self):
         """Called when focus leaves the config path entry"""
@@ -369,7 +368,8 @@ class GeneralSettings(ctk.CTkFrame):
             self.config_path.set(config_path)
 
             # Save the config data
-            self.app.write_config()
+            if self.app.write_config() is False:
+                return
             config.save_config(config_path)
 
             # Update button states
@@ -398,7 +398,8 @@ class GeneralSettings(ctk.CTkFrame):
         self.last_saved = config_path
 
         # Save the config data
-        self.app.write_config()
+        if self.app.write_config() is False:
+            return
         config.save_config(config_path)
 
         # Update button states
@@ -433,16 +434,16 @@ class GeneralSettings(ctk.CTkFrame):
 
             # Update the unsaved marker
             if self.autoload.get() == self.autoload_saved:
-                self.load_check["text"] = "Load on Start"
+                self.load_check.configure(text="Load on Start")
             else:
-                self.load_check["text"] = "Load on Start*"
+                self.load_check.configure(text="Load on Start*")
 
         else:
             # Disable the check
             self.load_check.configure(state="disabled")
 
             # Change the check to the saved state
-            self.load_check["text"] = "Load on Start"
+            self.load_check.configure(text="Load on Start")
             self.autoload.set(bool(self.autoload_saved))  # TODO Error here
 
         # Disable save if it isn't a valid directory
@@ -673,7 +674,7 @@ class ProjectFrame(ctk.CTkFrame):
         self.target_fps = ctk.IntVar(app, name="TARGET_FPS")
         self.turbo_mode = ctk.BooleanVar(app, name="TURBO_MODE")
         self.iwork_time = ctk.IntVar(app, name="WORK_TIME_INV")
-        self.warp_time = ctk.IntVar(app, name="WARP_TIME")
+        self.warp_time = ctk.DoubleVar(app, name="WARP_TIME")
 
         ctk.CTkLabel(timing_frame, text="Timings", font=("", 12, "bold")).grid(row=0, column=0, sticky="w", padx=10, pady=5)
         fps_label = ctk.CTkLabel(timing_frame, text="Target FPS:")
@@ -886,6 +887,8 @@ class ProjectFrame(ctk.CTkFrame):
 
     def switch(self):
         """Called when the tab is switched to"""
+        self.list_limit.set(bool(self.max_list.get()))
+        self.clone_limit.set(bool(self.max_clones.get()))
         if self.max_list.get():
             self.list_spin.configure(state="normal")
         else:

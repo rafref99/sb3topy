@@ -42,6 +42,8 @@ import importlib.util
 
 packages = {
     "pygame": "pygame",
+    "numpy": "numpy",
+    "Pillow": "PIL",
     "requests": "requests",
     "customtkinter": "customtkinter",
     "tkinterdnd2": "tkinterdnd2",

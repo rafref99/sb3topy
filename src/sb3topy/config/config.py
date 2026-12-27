@@ -118,11 +118,6 @@ def set_config(new_config, skip_none=False):
             logger.warning(
                 "Cannot set unknown config value '%s' to '%s'", name, value)
 
-    # Remove names not in all_defaults and None values
-    filtered = {name: value for name, value in new_config.items()
-                if name in all_defaults and value is not None}
-    _config.update(filtered)
-
 
 def restore_defaults():
     """Sets modifiable config values to their defaults"""
@@ -238,7 +233,9 @@ def parse_args(args=None):
     else:
         _config['AUTOLOAD_CONFIG'] = None
 
-    # Read config data
+    # An explicit local source takes precedence over a saved download URL.
+    if args.PROJECT_PATH:
+        _config["PROJECT_URL"] = ""
     set_config(vars(args), True)
 
 

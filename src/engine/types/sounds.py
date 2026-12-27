@@ -15,6 +15,8 @@ from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING, Union
 
 import pygame as pg
 
+from .. import config
+
 try:
     import numpy as np
 except ImportError:
@@ -56,11 +58,11 @@ class Sounds:
 
     def __init__(self, volume: float, sounds: List[Dict[str, Any]], copy_dict: Optional[Dict[str, pg.mixer.Sound]] = None):
         if copy_dict is None:
-            self.sounds: Dict[str, pg.mixer.Sound] = {}
-            self.sounds_list: List[pg.mixer.Sound] = []
+            self.sounds: Dict[str, Optional[pg.mixer.Sound]] = {}
+            self.sounds_list: List[Optional[pg.mixer.Sound]] = []
 
             for asset in sounds:
-                sound = self._load_sound(asset['path'])
+                sound = self._load_sound(asset.get('path'))
                 self.sounds[asset['name']] = sound
                 self.sounds_list.append(sound)
         else:
@@ -72,13 +74,17 @@ class Sounds:
         self.effects: Dict[str, float] = {}
         self._channels: Dict[pg.mixer.Channel, 'Task'] = {}
 
-    def _load_sound(self, path: str) -> pg.mixer.Sound:
+    def _load_sound(self, path: Optional[str]) -> Optional[pg.mixer.Sound]:
         """Load a sound or retrieve it from cache"""
-        sound = self._cache.get(path)
-        if not sound:
-            sound = pg.mixer.Sound("assets/" + path)
-            self._cache[path] = sound
-        return sound
+        if not path or not pg.mixer.get_init():
+            return None
+        if path not in self._cache:
+            try:
+                self._cache[path] = pg.mixer.Sound("assets/" + path)
+            except (OSError, pg.error) as exc:
+                logger.warning("Cannot play sound %s: %s", path, exc)
+                return None
+        return self._cache[path]
 
     def set_volume(self, volume: float):
         """Sets the volume and updates it for playing sounds"""
@@ -98,14 +104,15 @@ class Sounds:
     def _get_volume(self) -> Tuple[float, float]:
         """Gets the left and right volume levels"""
         pan = self.effects.get("pan", 0.0)
-        return (max(0.0, min(100.0, self.volume - pan)) / 100.0,
-                max(0.0, min(100.0, self.volume + pan)) / 100.0)
+        gain = config.MASTER_VOLUME / 100.0
+        return (max(0.0, min(100.0, self.volume - pan)) * gain,
+                max(0.0, min(100.0, self.volume + pan)) * gain)
 
     def play(self, name: Union[str, float]) -> 'Task':
         """Plays the sound and returns an awaitable."""
         # Get the sound from name or number
         sound: Optional[pg.mixer.Sound] = self.sounds.get(str(name))
-        if not sound:
+        if str(name) not in self.sounds:
             try:
                 index = round(float(name)) - 1
                 if 0 <= index < len(self.sounds_list):

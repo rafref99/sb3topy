@@ -34,7 +34,7 @@ Core dependencies are Pygame, Requests, and NumPy. The GUI and SVG converter are
 
 | Extra | Packages | Purpose |
 | --- | --- | --- |
-| `gui` | CustomTkinter, tkinterdnd2 | Desktop interface and drag-and-drop support |
+| `gui` | CustomTkinter, tkinterdnd2, Pillow | Desktop interface and drag-and-drop support |
 | `svg` | CairoSVG | Recommended SVG costume conversion |
 | `dev` | pytest | Test suite |
 
@@ -174,6 +174,14 @@ python -m sb3topy -c settings.json project.sb3 build/project
 
 Command-line project and output paths override values loaded from the file. Configuration covers asset verification and conversion, worker counts, parser optimizations, display and timing behavior, clone/list limits, logging, and generated-runtime debugging.
 
+Three JSON settings control input limits. The defaults apply to local projects and downloads where relevant.
+
+| Setting | Default | Scope |
+| --- | --- | --- |
+| `MAX_PROJECT_BYTES` | 67108864 (64 MiB) | Each decoded project or metadata JSON file |
+| `MAX_ASSET_BYTES` | 268435456 (256 MiB) | Each newly extracted or downloaded asset |
+| `DOWNLOAD_TIMEOUT` | 30 seconds | Connecting and waiting between reads from Scratch |
+
 ## Asset conversion
 
 SVG costumes are converted through CairoSVG when available. If CairoSVG is not installed, sb3topy can use an external command such as Inkscape, configured in the GUI's Assets settings. Without either converter, the generated runtime falls back to Pygame's SVG loader, which may render at lower quality.
@@ -195,6 +203,8 @@ Known limitations include:
 
 See the [supported block matrix](docs/supported_blocks.md) for details and the [project backlog](backlog.md) for planned improvements. Each generated project also includes `compatibility-report.json`, which lists unsupported and limited blocks found during conversion.
 
+The report separates missing sounds and costumes from `fallback_costumes`. A fallback is a transparent placeholder, for example when an SVG has no dimensions. The runtime keeps recently transformed costumes in a shared cache, evicting old entries when it reaches 1,024 entries or 96 MiB of estimated surface storage.
+
 ## Development
 
 Install the development dependencies and run the complete suite from the repository root:
@@ -205,6 +215,16 @@ python -m pytest -q
 ```
 
 The test configuration automatically adds `src/` to Python's import path. CI runs the suite on Python 3.12 with dummy SDL video and audio drivers.
+
+### Test the Examples catalog
+
+Export trusted projects from Scratch and save each as `<project-id>.sb3` in one directory. Use the IDs in [examples.json](src/sb3topy/gui/examples.json) because titles can change. Run the following command from the repository root.
+
+```bash
+python tools/check_examples.py /path/to/exports --frames 120
+```
+
+The check converts each project in a temporary directory, inspects the compatibility report and runs the generated Python in a separate process with dummy video and audio. It sends a space key press, a mouse click and a quit event. Missing inputs or assets, conversion errors, runtime errors and timeouts fail the check. Reported block limitations and fallback costumes are shown separately. This check covers startup and shutdown. Test interactive behavior visually when changing game logic or rendering.
 
 Repository structure:
 

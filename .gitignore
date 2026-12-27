@@ -1,15 +1,60 @@
-**/__pycache__
-/config.json
-.venv
-.idea/
-examplelog.txt
-log.txt
+# Operating-system metadata
 .DS_Store
-**/.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Editors and IDEs
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*$py.class
+.mypy_cache/
+.pyright/
+.pytype/
+.ruff_cache/
+.hypothesis/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.env
+.env.*
+!.env.example
+
+# Test and coverage output
 .pytest_cache/
+.tox/
+.nox/
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
+.cache/
+
+# Packaging output
 build/
 dist/
 *.egg-info/
-test_output/
+.eggs/
+*.egg
+pip-wheel-metadata/
+
+# Logs and profiling output
+*.log
+*.prof
+*.pstats
+examplelog.txt
+log.txt
+profile_output/
+
+# Project-generated output and local configuration
+/test_output/
+/config.json

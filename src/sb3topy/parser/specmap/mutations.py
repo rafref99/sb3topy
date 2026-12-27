@@ -156,7 +156,7 @@ def proc_arg_bool(block, target, blockmap):
         target.prototype is not None and
         target.prototype.has_arg(arg_name)
     )
-    if config.IS_COMPILED and arg_name == "is compiled?" and (
+    if getattr(target, "config", config).IS_COMPILED and arg_name == "is compiled?" and (
             target.prototype is None or not prototype_has_arg):
         return bm.BlockMap('bool', {}, 'True', {})
     if arg_name == "is TurboWarp?" and (
@@ -211,87 +211,25 @@ def var_change(block, target, blockmap):
     return blockmap
 
 
-# Legacy list mutations (first, last, random)
-# TODO Replace these with switches?
+# Legacy list positions can occur as literals or as computed indices.
 
-@mutation('data_deleteoflist')
-def list_delete(block, _, blockmap):
-    """Switch for list delete item"""
-    # Check the block text index
-    value = block['inputs']['INDEX'][1]
-
-    # If the index is a block and not a literal,
-    # use legacy list mode depending on config
-    if not (isinstance(value, list) and value[0] == 7):
-        if config.LEGACY_LISTS:
-            return data.BLOCKS['data_deleteoflist_legacy']
-        return blockmap
-
-    # Check if the if the index is special
-    if value[1] == 'all':
-        return data.BLOCKS['data_deletealloflist']
-    if value[1] in ('first', 'last', 'random'):
-        return data.BLOCKS['data_deleteoflist_legacy']
-    return blockmap
-
-
-@mutation('data_insertatlist')
-def list_insert(block, _, blockmap):
-    """Switch for list insert item"""
-    # Check the block text index
-    value = block['inputs']['INDEX'][1]
-
-    # If the index is a block and not a literal,
-    # use legacy list mode depending on config
-    if not (isinstance(value, list) and value[0] == 7):
-        if config.LEGACY_LISTS:
-            return data.BLOCKS['data_insertatlist_legacy']
-        return blockmap
-
-    # Check if the if the index is special
-    if value[1] == 'last':
-        return data.BLOCKS['data_addtolist']
-    if value[1] in ('first', 'random'):
-        return data.BLOCKS['data_insertatlist_legacy']
-    return blockmap
-
-
-@mutation('data_replaceitemoflist')
-def list_replace(block, _, blockmap):
-    """Switch for list replace item"""
-    # Check the block text index
-    value = block['inputs']['INDEX'][1]
-
-    # If the index is a block and not a literal,
-    # use legacy list mode depending on config
-    if not (isinstance(value, list) and value[0] == 7):
-        if config.LEGACY_LISTS:
-            return data.BLOCKS['data_replaceitemoflist_legacy']
-        return blockmap
-
-    # Check if the if the index is special
-    if value[1] in ('first', 'last', 'random'):
-        return data.BLOCKS['data_replaceitemoflist_legacy']
-    return blockmap
-
-
-@mutation('data_itemoflist')
-def list_item(block, _, blockmap):
-    """Switch for item of list"""
-    # Check the block text index
-    value = block['inputs']['INDEX'][1]
-
-    # If the index is a block and not a literal,
-    # use legacy list mode depending on config
-    if not (isinstance(value, list) and value[0] == 7):
-        if config.LEGACY_LISTS:
-            return data.BLOCKS['data_itemoflist_legacy']
-        return blockmap
-
-    # Check if the if the index is special
-    if value[1] in ('first', 'last', 'random'):
-        return data.BLOCKS['data_itemoflist_legacy']
-    return blockmap
+@mutation("data_deleteoflist")
+@mutation("data_insertatlist")
+@mutation("data_replaceitemoflist")
+@mutation("data_itemoflist")
+def list_position(block, target, blockmap):
+    opcode = block["opcode"]
+    index = block["inputs"]["INDEX"][1]
+    if isinstance(index, list) and index[0] == 7:
+        position = index[1]
+        if opcode == "data_deleteoflist" and position == "all":
+            return data.BLOCKS["data_deletealloflist"]
+        if opcode == "data_insertatlist" and position == "last":
+            return data.BLOCKS["data_addtolist"]
+        legacy = position in ("first", "last", "random")
+    else:
+        legacy = target.config.LEGACY_LISTS
+    return data.BLOCKS[opcode + "_legacy"] if legacy else blockmap
 
 
 # Switches for single broadcast receiver optimizations
@@ -303,10 +241,10 @@ def broadcast_received_solo(block, target, blockmap):
     a special blockmap which tells the parser to use an existing hat
     for the base event IDENT field.
     """
-    if config.SOLO_BROADCASTS:
+    if target.config.SOLO_BROADCASTS:
         broadcast = block['fields']['BROADCAST_OPTION'][0].lower()
         target_name = target.broadcasts.get(broadcast)
-        if target_name is not None and target_name not in target.cloned_targets:
+        if target_name not in (None, "Stage") and target_name not in target.cloned_targets:
             logger.debug(
                 "Solo broadcast '%s' in target '%s'",
                 broadcast, target_name)
@@ -325,10 +263,10 @@ def broadcast_sendwait_solo(block, target, blockmap):
     under a new field TARGET, and returns a special blockmap to await
     the broadcast like a custom block.
     """
-    if config.SOLO_BROADCASTS:
+    if target.config.SOLO_BROADCASTS:
         broadcast = specmap.get_broadcast(block, target)
         target_name = target.broadcasts.get(broadcast)
-        if target_name is not None and target_name not in target.cloned_targets:
+        if target_name not in (None, "Stage") and target_name not in target.cloned_targets:
             block['inputs']['TARGET'] = (9, target_name)
             block['fields']['IDENT'] = ('broadcast_{BROADCAST_INPUT}',)
 

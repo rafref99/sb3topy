@@ -18,76 +18,52 @@ logger = logging.getLogger(__name__)
 
 
 class Project:
-    """
-    Contains helper functions for managing the project.json. Also
-    handles the asset manifest and ensures an output directory is
-    available and correctly structured.
-
-    Attributes:
-        json: The project.json dictionary.
-
-        assets: A dictionary manifest mapping the original md5ext of
-            assets to the potentially new md5ext.
-
-        output_dir: A folder which can be used to store the converted
-            output of the project.
-
-        _tempdir: If an output folder is not provided, this is a
-            TemporaryDirectory tied to the output_dir.
-    """
+    """Read project data and collect unique source assets in encounter order."""
 
     def __init__(self, project_json):
         self.json = project_json
 
-    def get_costumes(self):
-        """
-        Reads and validates all costume md5exts from the project json.
-        """
-        assets = {}
-        for target in self.json.get('targets', []):
-            for costume in target['costumes']:
-                # Validate the md5ext
-                if sanitizer.valid_md5ext(costume['md5ext']):
-                    assets[costume['md5ext']] = None
+    def _assets(self, kind):
+        return dict.fromkeys(
+            item["md5ext"]
+            for target in self.json["targets"]
+            for item in target[kind]
+        )
 
-                # Log invalid md5exts
-                else:
-                    logger.error(
-                        "Invalid md5ext for costume '%s'", costume['md5ext'])
-        return assets
+    def get_costumes(self):
+        return self._assets("costumes")
 
     def get_sounds(self):
-        """
-        Reads and validates all sound md5exts from the project json.
-        """
-        assets = {}
-        for target in self.json.get('targets', []):
-            for sound in target['sounds']:
-                # Validate the md5ext
-                if sanitizer.valid_md5ext(sound['md5ext']):
-                    assets[sound['md5ext']] = None
-
-                # Log invalid md5exts
-                else:
-                    logger.error(
-                        "Invalid md5ext for sound '%s'", sound['md5ext'])
-        return assets
+        return self._assets("sounds")
 
     def is_sb3(self):
-        """
-        Verifies the project is in the sb3 format. In the event of a
-        failed detection, logs an error providing feedback. If the json
-        is in the sb2 format, conversion info will be provided.
-        """
-
-        if 'targets' not in self.json:
-            if 'objName' in self.json:
-                logger.error((
-                    "Project is in the sb2 format.\nPlease save the "
-                    "project with Scratch 3 to convert it to an sb3."))
+        """Check structure before opening any assets or compiling scripts."""
+        if not isinstance(self.json, dict) or not isinstance(self.json.get("targets"), list):
+            if isinstance(self.json, dict) and "objName" in self.json:
+                logger.error("Save this Scratch 2 project with Scratch 3 before converting.")
             else:
-                logger.error("Invalid project.json.")
+                logger.error("Invalid project.json: expected a list of targets.")
+            return False
 
+        stages = 0
+        for target in self.json["targets"]:
+            if (not isinstance(target, dict) or not isinstance(target.get("name"), str)
+                    or not isinstance(target.get("isStage"), bool)
+                    or not isinstance(target.get("blocks"), dict)):
+                logger.error("Invalid Scratch target.")
+                return False
+            stages += target["isStage"]
+            for kind in ("costumes", "sounds"):
+                items = target.get(kind)
+                if not isinstance(items, list):
+                    logger.error("Missing %s list in %s", kind, target["name"])
+                    return False
+                for item in items:
+                    if not isinstance(item, dict) or not sanitizer.valid_md5ext(item.get("md5ext")):
+                        logger.error("Invalid %s asset name in %s", kind, target["name"])
+                        return False
+        if stages != 1:
+            logger.error("Expected one Scratch stage, found %s", stages)
             return False
         return True
 
@@ -124,8 +100,7 @@ class Manifest:
 
         # Create the assets folder if one doesn't exist
         assets_dir = path.join(self.output_dir, "assets")
-        if not path.isdir(assets_dir):
-            os.makedirs(assets_dir)
+        os.makedirs(assets_dir, exist_ok=True)
 
 
 def save_json(project: Project, manifest: Manifest, pretty=False):

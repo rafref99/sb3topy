@@ -87,6 +87,12 @@ class Linter:
     def _analyze_block(self, block: Dict[str, Any], target_name: str):
         """Analyzes a single block for potential issues."""
         opcode = block.get('opcode', '')
+        # Scratch encodes dropdown choices as shadow blocks. Their single
+        # field is read by parse_input, not dispatched as an opcode.
+        if opcode == "procedures_prototype":
+            return  # registered separately during the first parser pass
+        if block.get("shadow") and len(block.get("fields", {})) == 1:
+            return
         if opcode:
             self._opcode_counts[opcode] += 1
             self._opcode_targets[opcode].add(target_name)

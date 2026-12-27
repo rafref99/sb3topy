@@ -246,6 +246,9 @@ PROJECT_HOST = "https://projects.scratch.mit.edu"
 ASSET_HOST = "https://assets.scratch.mit.edu"
 
 DOWNLOAD_THREADS = 16
+DOWNLOAD_TIMEOUT = 30
+MAX_PROJECT_BYTES = 64 * 1024 * 1024
+MAX_ASSET_BYTES = 256 * 1024 * 1024
 
 # Debug Settings
 LOG_LEVEL = 20

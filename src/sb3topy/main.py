@@ -1,7 +1,7 @@
 """
 main.py
 
-Orchastrates unpacking, converting assets, parsing
+Orchestrates unpacking, converting assets, parsing
 the project, and copying files based on configuration.
 
 To allow simple configuration from the command line, the
@@ -53,6 +53,15 @@ def run(run_config=None):
     if run_config is None:
         run_config = config.snapshot_config()
 
+    try:
+        return _convert(run_config)
+    except (OSError, ValueError, KeyError, IndexError, SyntaxError, RecursionError) as exc:
+        logger.error("Conversion failed (%s): %s", type(exc).__name__, exc)
+        logger.debug("Conversion traceback", exc_info=True)
+        return False
+
+
+def _convert(run_config):
     # Initialize the manifest
     manifest = project.Manifest(run_config.OUTPUT_PATH)
 
@@ -69,7 +78,7 @@ def run(run_config=None):
         sb3 = None
 
     # Verify the project was unpacked
-    if sb3 is None or not sb3.is_sb3():
+    if sb3 is None:
         return False
 
     # Save a debug json
@@ -80,14 +89,14 @@ def run(run_config=None):
     if run_config.CONVERT_ASSETS:
         unpacker.convert_assets(manifest, run_config)
 
-    # Copy engine files
+    # Keep a previous runnable output intact if parsing fails.
+    if run_config.PARSE_PROJECT:
+        code = parser.parse_project(sb3, manifest, run_config)
+
     if run_config.COPY_ENGINE:
         packer.copy_engine(manifest, run_config)
 
     if run_config.PARSE_PROJECT:
-        # Parse the project
-        code = parser.parse_project(sb3, manifest, run_config)
-
         # Save the project's code
         packer.save_code(manifest, code)
 
@@ -107,6 +116,7 @@ def _run_worker(queue, run_config):
     """
     Runs and attaches a QueueHandler to the log.
     """
+    success = False
     try:
         # Keep module globals aligned for compatibility-only callers.
         config.set_config(run_config.to_dict(modifiable_only=True))
@@ -117,7 +127,7 @@ def _run_worker(queue, run_config):
         logger.info("Using Python interpreter: %s", sys.executable)
 
         # Run the converter
-        run(run_config)
+        success = run(run_config)
 
     # Catch any errors so they can be shown in the GUI
     except Exception:
@@ -127,18 +137,18 @@ def _run_worker(queue, run_config):
         raise
 
     finally:
-        queue.put(None)
+        queue.put(bool(success))
 
     # Process now ends
 
 
-def run_mp():
+def run_mp(run_config=None):
     """
     Runs in a new Process. Returns a Process, Queue pair.
 
     The Queue is tied to a QueueHandler to get log messages.
     """
-    run_config = config.snapshot_config()
+    run_config = run_config or config.snapshot_config()
     queue = Queue(-1)
     process = Process(target=_run_worker, args=(
         queue, run_config), daemon=True)

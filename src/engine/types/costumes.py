@@ -4,6 +4,7 @@ costumes.py
 Contains the Costumes class and helper functions
 """
 
+from collections import OrderedDict
 import logging
 import math
 import random
@@ -25,6 +26,41 @@ if TYPE_CHECKING:
     pass
 
 __all__ = ['Costumes']
+
+
+class _SurfaceCache:
+    """Bound rotating and animated sprites by both storage and entry count."""
+
+    def __init__(self, max_bytes=96 * 1024**2, max_entries=1024):
+        self.max_bytes = max_bytes
+        self.max_entries = max_entries
+        self._items = OrderedDict()
+        self.size = 0
+
+    def clear(self):
+        self._items.clear()
+        self.size = 0
+
+    def get(self, key):
+        item = self._items.get(key)
+        if item is not None:
+            self._items.move_to_end(key)
+            return item[0]
+        return None
+
+    def put(self, key, base, rendered):
+        size = base.get_pitch() * base.get_height()
+        if rendered is not base:
+            size += rendered.get_pitch() * rendered.get_height()
+        if size > self.max_bytes:
+            return
+        if key in self._items:
+            self.size -= self._items.pop(key)[1]
+        self._items[key] = ((base, rendered), size)
+        self.size += size
+        while self.size > self.max_bytes or len(self._items) > self.max_entries:
+            _, (_, removed) = self._items.popitem(last=False)
+            self.size -= removed
 
 
 class Costumes:
@@ -59,11 +95,15 @@ class Costumes:
 
     redraw_requested: bool = False
     _cache: Dict[str, pg.Surface] = {}
-    _transform_cache: Dict[Tuple[Any, ...], Tuple[pg.Surface, pg.Surface]] = {}
+    _transform_cache = _SurfaceCache()
 
     def __init__(self, costume_number: int, size: float,
                  rotation_style: str, costumes: List[Dict[str, Any]],
                  copy_dicts: Optional[Tuple[Dict[str, Dict[str, Any]], Dict[str, float]]] = None):
+        if not costumes:
+            costumes = [{"name": "", "path": None, "scale": 1, "center": (1, 1)}]
+        if not 0 <= costume_number < len(costumes):
+            costume_number = 0
         self.number: int = costume_number + 1
         self.costume: Dict[str, Any] = costumes[costume_number]
         self._size: float = size
@@ -84,7 +124,10 @@ class Costumes:
             # Initialize the costume lists
             for index, asset in enumerate(costumes):
                 # Load the image
-                asset['image'] = self._load_image(asset['path'])
+                if asset.get("path"):
+                    asset["image"] = self._load_image(asset["path"])
+                else:
+                    asset["image"] = pg.Surface((2, 2), pg.SRCALPHA)
                 crop_offset = self._trim_transparent_border(asset)
 
                 # Calculate the rotation offset
@@ -157,6 +200,7 @@ class Costumes:
 
         if special_costume == "random costume":
             self._switch_number(random.randrange(len(self.costume_list)) + 1)
+            self.dirty = Costumes.redraw_requested = True
             return
 
         asset = self.costumes.get(costume_name)
@@ -272,7 +316,8 @@ class Costumes:
             direction_key = None
 
         return (
-            self.costume.get('path', id(self.costume['image'])),
+            self.costume.get("path") or id(self.costume["image"]),
+            self.costume["scale"],
             self.number,
             round(self._size, 3),
             round(float(display.scale), 6),
@@ -422,7 +467,7 @@ class Costumes:
         if self.effects:
             image = self._apply_effects(image.copy())
 
-        self._transform_cache[cache_key] = (self.last_image, image)
+        self._transform_cache.put(cache_key, self.last_image, image)
 
         return image
 

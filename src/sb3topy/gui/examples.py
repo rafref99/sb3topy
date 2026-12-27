@@ -1,18 +1,15 @@
-"""
-example.py
+"""Browse, download and launch curated Scratch projects."""
 
-Contains the Examples tab of the GUI
-
-TODO Avoid auto download when starting GUI?
-Causes issues without internet
-"""
-
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 import json
 import logging
 import tkinter as tk
 import customtkinter as ctk
 import webbrowser
 from os import path
+from tkinter import messagebox
+from PIL import Image
 
 try:
     import requests
@@ -21,6 +18,7 @@ except ImportError:
 
 from .. import config
 from .. import packer
+from ..unpacker import project_id_from_url
 from ..parser import sanitizer
 from . import style
 
@@ -35,44 +33,29 @@ class Example:
     def __init__(self, example):
         self.name = example['name']
         self.id = str(example['id'])
-        self.download_link = "https://scratch.mit.edu/projects/" + \
-            self.id + "/"
-
-        self.thumb_link = "https://cdn2.scratch.mit.edu/get_image/project/" + \
-            self.id + "_480x360.png"
+        self.download_link = f"https://scratch.mit.edu/projects/{self.id}/"
+        self.thumb_link = f"https://cdn2.scratch.mit.edu/get_image/project/{self.id}_480x360.png"
         self.thumb_image = None
+        viewer, _, self.description = example.get("description", "").partition("\n")
+        self.viewer = viewer or self.name
+        self.view_link = example.get("link", self.download_link)
+        self.username = "@" + example["author"]
+        self.user_link = f"https://scratch.mit.edu/users/{example['author']}/"
+        self.sha256 = example.get("sha256", "")
+        self.config = example.get("config", {})
 
-        self.viewer = example['description'].partition('\n')[0]
-        self.view_link = example['link']
-
-        self.username = '@' + example['author']
-        self.user_link = "https://scratch.mit.edu/users/" + \
-            example['author'] + "/"
-
-        self.description = example['description'].partition('\n')[2]
-        self.sha256 = example['sha256']
-        self.config = example['config']
-
-    def get_image(self):
-        """Gets a PhotoImage of the example thumbnail"""
+    def fetch_thumbnail(self):
+        """Fetch and decode off the Tk thread. Only Tk may create a CTkImage."""
         if requests is None:
-            logger.warning(
-                "Failed to load thumbnail; requests not installed.")
             return None
-
-        if self.thumb_image is None:
-            try:
-                from PIL import Image, ImageTk
-                import io
-                resp = requests.get(self.thumb_link)
-                img_data = io.BytesIO(resp.content)
-                img = Image.open(img_data)
-                # Resize if necessary, but 480x360 should be fine
-                self.thumb_image = ImageTk.PhotoImage(img)
-            except ImportError:
-                resp = requests.get(self.thumb_link)
-                self.thumb_image = tk.PhotoImage(data=resp.content)
-        return self.thumb_image
+        try:
+            response = requests.get(self.thumb_link, timeout=(3, 8))
+            response.raise_for_status()
+            with Image.open(BytesIO(response.content)) as image:
+                return image.convert("RGBA")
+        except (requests.RequestException, OSError, ValueError, Image.DecompressionBombError) as exc:
+            logger.warning("Thumbnail unavailable for %s: %s", self.id, exc)
+            return None
 
 
 def read_examples():
@@ -85,13 +68,19 @@ def read_examples():
 
     # Attempt to read the json file
     try:
-        with open(examples_path, 'r') as examples_file:
-            return json.load(examples_file)
+        with open(examples_path, encoding="utf-8") as examples_file:
+            items = json.load(examples_file)
+        if not isinstance(items, list):
+            raise ValueError("Expected a list of examples")
+        return [item for item in items if isinstance(item, dict)
+                and str(item.get("id", "")).isascii() and str(item.get("id", "")).isdigit()
+                and isinstance(item.get("name"), str) and isinstance(item.get("author"), str)
+                and isinstance(item.get("description", ""), str)]
     except OSError:
         logger.exception(
             "Failed to load examples json '%s'", examples_path)
         return []
-    except json.JSONDecodeError:
+    except ValueError:
         logger.exception("Failed to parse examples json '%s'", examples_path)
         return []
 
@@ -122,12 +111,15 @@ class ExamplesFrame(ctk.CTkFrame):
 
         project_frame = style.section(content)
 
+        # CTkLabel retains the last rendered image when given image=None.
+        self._placeholder = ctk.CTkImage(light_image=Image.new("RGBA", (1, 1)), size=(1, 1))
         self.thumbnail = ctk.CTkLabel(
             project_frame, text="Select a project", text_color=style.MUTED,
             fg_color=style.SURFACE_ALT, corner_radius=8)
 
-        self.download_link_raw = ""
-        self.download_link = ctk.StringVar(self.app, name="PROJECT_URL")
+        self.download_link = ctk.StringVar(self)
+        self._thumbnails = ThreadPoolExecutor(max_workers=2)
+        self._pending_image = None
 
         download_frame = ctk.CTkFrame(project_frame, fg_color="transparent")
         download_box = style.entry(
@@ -150,7 +142,6 @@ class ExamplesFrame(ctk.CTkFrame):
         self.username = ctk.StringVar()
         self.userlink = ctk.StringVar()
         self.project_desc = ctk.StringVar()
-        self.json_sha = ctk.Variable(self.app, name="JSON_SHA")
 
         info_frame = ctk.CTkFrame(project_frame, fg_color="transparent")
         user_label = ctk.CTkLabel(
@@ -194,9 +185,6 @@ class ExamplesFrame(ctk.CTkFrame):
 
         description.grid(column=0, row=3, columnspan=3, sticky='NW', pady=5)
 
-        # project_frame.columnconfigure(0, minsize=480*app.scale)
-        # project_frame.rowconfigure(0, minsize=360*app.scale)
-
         list_frame.columnconfigure(0, weight=1)
         list_frame.rowconfigure(1, weight=1)
         project_frame.columnconfigure(0, weight=1)
@@ -218,50 +206,62 @@ class ExamplesFrame(ctk.CTkFrame):
         if self.examples:
             self.listbox.select_set(0)
 
+    def destroy(self):
+        self._thumbnails.shutdown(wait=False, cancel_futures=True)
+        super().destroy()
+
     def download_changed(self, *_):
-        """Called when the download link is changed"""
-        if self.download_link.get() != self.example.download_link:
-            self.thumbnail['image'] = ""
-            self.json_sha.set(False)  # TODO New bool config for json_sha
+        """A manually typed URL must not overwrite the selected example."""
+        if self.example and self.download_link.get() != self.example.download_link:
+            self.thumbnail.configure(image=self._placeholder, text="Custom project URL")
+            self.listbox.selection_clear(0, "end")
+            for var in (self.username, self.userlink, self.project_desc,
+                        self.project_viewer, self.project_link):
+                var.set("")
         self.update_action_buttons()
 
     def listbox_changed(self, _):
-        """Called when the listbox selection is changed by the user"""
-        # Avoid weird events when on another tab
         selected = self.listbox.curselection()
-        if selected and self.app.mode.get() == 'examples':
+        if selected and self.app.mode.get() == "examples":
             self.example = self.examples[selected[0]]
-            self.download_link.set("")
             self.update_project()
 
     def update_project(self):
-        """Updates the project info"""
-        dw_link = self.download_link.get()
         example = self.example
-
-        # Don't update the project if the dw link is modified
-        if dw_link and dw_link != example.download_link:
-            self.thumbnail.configure(image=None, text="")
-            self.listbox.selection_clear(0, "end")
+        if example is None:
+            self.thumbnail.configure(image=self._placeholder, text="No examples available")
+            self.update_action_buttons()
             return
-
-        image = example.get_image()
-        if image:
-            self.thumbnail.configure(image=image, text="")
-        else:
-            self.thumbnail.configure(image=None, text="Thumbnail failed to load")
-
+        self.download_link.set(example.download_link)
         self.username.set(example.username)
         self.userlink.set(example.user_link)
         self.project_desc.set(example.description)
-
         self.project_viewer.set(example.viewer)
         self.project_link.set(example.view_link)
+        if self._pending_image:
+            self._pending_image.cancel()
+            self._pending_image = None
+        if example.thumb_image:
+            self.thumbnail.configure(image=example.thumb_image, text="")
+            return
+        self.thumbnail.configure(image=self._placeholder, text="Loading thumbnail…")
+        self._pending_image = self._thumbnails.submit(example.fetch_thumbnail)
+        self._show_thumbnail(example, self._pending_image)
 
-        self.download_link.set(example.download_link)
-
-        self.json_sha.set(example.sha256)
-        self.update_action_buttons()
+    def _show_thumbnail(self, example, future):
+        if (future is not self._pending_image or example is not self.example
+                or self.download_link.get() != example.download_link):
+            return
+        if not future.done():
+            self.after(60, self._show_thumbnail, example, future)
+            return
+        self._pending_image = None
+        image = future.result()
+        if image is None:
+            self.thumbnail.configure(image=self._placeholder, text="Thumbnail unavailable")
+        else:
+            example.thumb_image = ctk.CTkImage(light_image=image, size=(400, 300))
+            self.thumbnail.configure(image=example.thumb_image, text="")
 
     def example_output_path(self):
         """Return the persistent output folder for the selected example."""
@@ -277,7 +277,7 @@ class ExamplesFrame(ctk.CTkFrame):
     def example_is_downloaded(self):
         """Return whether the selected example has a runnable conversion."""
         output_path = self.example_output_path()
-        return (
+        return bool(output_path) and (
             path.isfile(path.join(output_path, "project.py")) and
             path.isdir(path.join(output_path, "engine")) and
             path.isfile(path.join(output_path, "engine", "runtime.py"))
@@ -285,9 +285,6 @@ class ExamplesFrame(ctk.CTkFrame):
 
     def update_action_buttons(self):
         """Switch between download and run actions for examples."""
-        if self.example is None:
-            return
-
         for button in (
                 self.download_button,
                 self.download_run_button,
@@ -296,7 +293,7 @@ class ExamplesFrame(ctk.CTkFrame):
             button.grid_remove()
 
         if (
-                self.download_link.get() == self.example.download_link and
+                self.example and self.download_link.get() == self.example.download_link and
                 self.example_is_downloaded()):
             self.run_button.grid(column=1, row=0, sticky='NWE', padx=2)
             self.redownload_button.grid(column=2, row=0, sticky='NWE', padx=2)
@@ -305,24 +302,24 @@ class ExamplesFrame(ctk.CTkFrame):
             self.download_run_button.grid(
                 column=2, row=0, sticky='NWE', padx=2)
 
-    def _prepare_project_run(self, autorun):
-        """Prepare the config for downloading an example project."""
-        if self.example is None:
-            return False
-
-        if not self.download_link.get():
-            self.update_project()
-
-        self.app.setvar("AUTORUN", autorun)
-        self.app.setvar("PROJECT_PATH", "")
-        self.app.setvar("PROJECT_URL", self.download_link.get())
-        self.app.setvar("PARSE_PROJECT", True)
-        self.app.setvar("COPY_ENGINE", True)
-        self.app.setvar("RECONVERT_IMAGES", True)
-
-        self.app.setvar("OUTPUT_PATH", self.example_output_path())
-
-        return True
+    def _download(self, autorun):
+        """Keep example paths, checksums and actions local to this conversion."""
+        url = self.download_link.get().strip()
+        project_id = project_id_from_url(url)
+        if not project_id:
+            messagebox.showerror("Invalid project", "Select an example or enter a Scratch URL.",
+                                 parent=self.app)
+            return
+        selected = self.example is not None and project_id == self.example.id
+        output_path = (self.example_output_path() if selected else
+                       path.join(path.expanduser("~"), "sb3topy_examples", f"project_{project_id}"))
+        if self.app.write_config() is False:
+            return
+        settings = config.snapshot_config().to_dict()
+        settings.update(AUTORUN=autorun, PROJECT_PATH="", PROJECT_URL=url,
+                        JSON_SHA=self.example.sha256 if selected else None,
+                        PARSE_PROJECT=True, COPY_ENGINE=True, OUTPUT_PATH=output_path)
+        self.app.run_main(config.ConfigSnapshot(settings))
 
     def run_downloaded_project(self):
         """Run an example that has already been downloaded and converted."""
@@ -334,26 +331,16 @@ class ExamplesFrame(ctk.CTkFrame):
         packer.launch_project(output_path)
 
     def download_project(self):
-        """Downloads and converts the project"""
-        if not self._prepare_project_run(False):
-            return
-
-        self.app.write_config()
-        self.app.run_main()
+        self._download(False)
 
     def download_run_project(self):
-        """Downloads, converts, and runs the project"""
-        if not self._prepare_project_run(True):
-            return
-
-        self.app.write_config()
-        self.app.run_main()
+        self._download(True)
 
     def switch_to(self):
-        """Called when this tab is shown"""
-        self.update_project()
-        if self.download_link.get() != self.example.download_link:
-            self.listbox.selection_clear(0, "end")
+        if self.example is None or self.download_link.get() in ("", self.example.download_link):
+            self.update_project()
+        else:
+            self.update_action_buttons()
 
 
 class Hyperlink(ctk.CTkLabel):
@@ -377,4 +364,5 @@ class Hyperlink(ctk.CTkLabel):
 
     def mouse_click(self, _):
         """Called when the mouse clicks"""
-        webbrowser.open(self.url.get())
+        if self.url.get():
+            webbrowser.open(self.url.get())

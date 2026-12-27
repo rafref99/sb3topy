@@ -1,14 +1,11 @@
-"""
-download.py
+"""Download Scratch projects, verifying their JSON and assets when requested."""
 
-Used to download a project into the temp folder.
-"""
-
+import json
 import logging
 import re
-from hashlib import md5, sha256
-from multiprocessing.pool import ThreadPool
-from os import path
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from pathlib import Path
 
 try:
     import requests
@@ -16,170 +13,100 @@ except ImportError:
     requests = None
 
 from .. import config, project
+from . import assets
 
-__all__ = ['download_project', 'Download']
-
+__all__ = ["download_project", "Download", "project_id_from_url"]
 logger = logging.getLogger(__name__)
 
 
+def project_id_from_url(value):
+    """Accept an ID or a Scratch project link, including the editor URL."""
+    match = re.fullmatch(
+        r"(?:(?:https?://)?(?:www\.)?scratch\.mit\.edu/projects/)?"
+        r"([0-9]+)(?:/(?:editor|fullscreen|embed))?/?(?:[?#].*)?",
+        str(value).strip(), re.IGNORECASE,
+    )
+    return match[1] if match else None
+
+
 def download_project(manifest: project.Manifest, project_url, download_config=None):
-    """
-    Downloads a project's json and assets, and returns a Project using
-    the json. The assets are downloaded into the folder provided by
-    by `manifest`, but the project.json is not saved.
-
-    All assets are added to the manifest. If an asset was not
-    successfully extracted, the stored dict value will be `None`.
-    Otherwise, the md5ext value will be stored.
-    """
-
-    match = re.search(r"\d+", project_url)
-    if match is None:
-        logger.error("Invalid project url '%s'", project_url)
+    project_id = project_id_from_url(project_url)
+    if project_id is None:
+        logger.error("Invalid Scratch project URL or ID")
         return None
-
-    logger.info("Downloading project...")
-    logger.debug("Downloading project '%s'", match[0])
-
-    return Download(manifest, match[0], download_config=download_config).project
+    logger.info("Downloading Scratch project %s", project_id)
+    return Download(manifest, project_id, download_config=download_config).project
 
 
 class Download:
-    """
-    Downloads a project given a project id
-
-    Helper class to download and create a Project given a project id
-    and a Manifest to provide the output directory. Successfully
-    downloaded assets are added to the manifest.
-
-    Attributes:
-        project: The Project instance containing the project.json data.
-
-        output_dir: The output folder provided by the manifest.
-
-        project_id: The project id of the project to download
-    """
-
-    def __init__(self, manifest: project.Manifest, project_id, output_dir=None, download_config=None):
+    def __init__(self, manifest, project_id, output_dir=None, download_config=None):
         self.config = download_config or config.snapshot_config()
         self.output_dir = manifest.output_dir
         self.project_id = project_id
+        self.project = None
+        if requests is None:
+            logger.error("Downloading projects requires requests.")
+            return
 
         metadata = self.project_metadata()
-        if metadata is None or "project_token" not in metadata:
-            logger.critical(
-                "Is the project shared? Failed to get project token.")
-            self.project = None
+        if not isinstance(metadata, dict) or not metadata.get("project_token"):
+            logger.error("Could not retrieve project %s. Is it shared?", project_id)
             return
-
-        # Download the project json
         project_json = self.download_json(metadata["project_token"])
         if project_json is None:
-            self.project = None
+            return
+        sb3 = project.Project(project_json)
+        if not sb3.is_sb3():
             return
 
-        # Create the Project instance
-        self.project = project.Project(project_json)
+        costumes, sounds = sb3.get_costumes(), sb3.get_sounds()
+        names = list(dict.fromkeys([*costumes, *sounds]))
+        if names:
+            workers = min(len(names), max(1, int(self.config.DOWNLOAD_THREADS)))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = dict(pool.map(self.download_asset, names))
+            manifest.costumes.update((name, results[name]) for name in costumes)
+            manifest.sounds.update((name, results[name]) for name in sounds)
+        self.project = sb3
 
-        # Download the assets
-        pool = ThreadPool(self.config.DOWNLOAD_THREADS)
-        manifest.costumes.update(pool.imap_unordered(
-            self.download_asset, self.project.get_costumes()))
-        manifest.sounds.update(pool.imap_unordered(
-            self.download_asset, self.project.get_sounds()))
-
-        pool.close()
+    def _get_json(self, url, *, token=None):
+        try:
+            params = {"token": token} if token else None
+            with requests.get(url, params=params, timeout=self.config.DOWNLOAD_TIMEOUT,
+                              stream=True) as response:
+                response.raise_for_status()
+                raw = assets.read_limited(response.iter_content(assets.CHUNK_SIZE),
+                                          self.config.MAX_PROJECT_BYTES)
+            expected = self.config.JSON_SHA
+            if token and expected:
+                actual = sha256(raw).hexdigest()
+                if expected in (True, 1, "1"):
+                    logger.warning("SHA256 not provided for JSON: %s", actual)
+                elif actual != expected:
+                    logger.error("Project JSON SHA256 mismatch: %s", actual)
+                    return None
+            return json.loads(raw)
+        except (requests.RequestException, ValueError, RecursionError) as exc:
+            # Request exceptions may include the full token-bearing URL.
+            logger.error("Cannot read JSON from %s (%s)", url, type(exc).__name__)
+            return None
 
     def project_metadata(self):
-        """Requests a token for the project."""
-
-        url = f"{self.config.PROJECT_TOKEN_HOST}/{self.project_id}"
-
-        try:
-            resp = requests.get(url)
-            resp.raise_for_status()
-        except requests.exceptions.RequestException:
-            logger.exception("Failed to get project metadata from '%s':", url)
-            return None
-
-        return resp.json()
+        return self._get_json(f"{self.config.PROJECT_TOKEN_HOST}/{self.project_id}")
 
     def download_json(self, token):
-        """Downloads and returns the project.json"""
-        # Verify requests is installed
-        if requests is None:
-            logger.error(
-                "Failed to download project json; requests not installed.")
-            return None
-
-        url = f"{self.config.PROJECT_HOST}/{self.project_id}?token={token}"
-
-        # Download the project.json
-        try:
-            resp = requests.get(url)
-            resp.raise_for_status()
-        except requests.exceptions.RequestException:
-            logger.exception(
-                "Failed to download project json from '%s':", url)
-            return None
-
-        # Verify the json SHA256 matches
-        if self.config.JSON_SHA:
-            logger.debug("Validating JSON SHA256...")
-            json_hash = sha256(resp.content).hexdigest()
-
-            # If JSON_SHA is set to True, give a warning
-            # Tkinter variables treat True as 1
-            if self.config.JSON_SHA in (True, 1):
-                logger.warning("SHA256 not provided for JSON:\n%s", json_hash)
-            elif json_hash != self.config.JSON_SHA:
-                logger.error(
-                    "SHA256 of JSON failed (project has been modified):\n%s", json_hash)
-                return None
-
-        return resp.json()
+        return self._get_json(f"{self.config.PROJECT_HOST}/{self.project_id}", token=token)
 
     def download_asset(self, md5ext):
-        """
-        Downloads an asset and saves it to the output folder
-        based on a md5ext. The md5ext must be validated.
-
-        Returns (md5ext, md5ext) if the asset was successfully
-        downloaded, otherwise (md5ext, None).
-
-        Intended for use in a Pool.
-        """
-        # Get download and save paths from md5ext
-        url = f"{self.config.ASSET_HOST}/internalapi/asset/{md5ext}/get/"
-        save_path = path.join(self.output_dir, "assets", md5ext)
-
-        # If the file already exists, don't download it
-        if path.isfile(save_path) and not self.config.FRESHEN_ASSETS:
-            logger.debug(
-                "Skipping download of asset '%s' (already exists)", md5ext)
+        destination = Path(self.output_dir, "assets", md5ext)
+        if assets.cached(destination, self.config):
             return md5ext, md5ext
-
-        logger.debug("Downloading asset '%s'", md5ext)
-
-        # Download the asset
+        url = f"{self.config.ASSET_HOST}/internalapi/asset/{md5ext}/get/"
         try:
-            resp = requests.get(url)
-            resp.raise_for_status()
-        except requests.exceptions.RequestException:
-            logger.exception(
-                "Failed to download asset from '%s':", url)
+            with requests.get(url, timeout=self.config.DOWNLOAD_TIMEOUT, stream=True) as response:
+                response.raise_for_status()
+                chunks = response.iter_content(assets.CHUNK_SIZE)
+                return md5ext, assets.store(destination, chunks, self.config)
+        except (requests.RequestException, ValueError) as exc:
+            logger.warning("Cannot download asset '%s': %s", md5ext, exc)
             return md5ext, None
-
-        # Verify the asset's md5 hash
-        if self.config.VERIFY_ASSETS:
-            md5_hash = md5(resp.content).hexdigest()
-            if not md5_hash + '.' + md5ext.partition('.')[2] == md5ext:
-                logger.error(
-                    "Downloaded asset '%s' has the wrong md5: '%s'", md5ext, md5_hash)
-                return md5ext, None
-
-        # Save the asset
-        with open(save_path, 'wb') as asset_file:
-            asset_file.write(resp.content)
-
-        return md5ext, md5ext

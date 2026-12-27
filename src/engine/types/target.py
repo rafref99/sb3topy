@@ -18,7 +18,6 @@ import random
 import time
 import types
 from functools import wraps
-from itertools import zip_longest
 from typing import TYPE_CHECKING, Any, Callable, Coroutine, Dict, Optional, Tuple, Union
 from typing import List as PyList
 
@@ -483,51 +482,38 @@ class Target:
             restart: bool = True,
             eager_start: bool = False) -> PyList[asyncio.Task]:
         """Starts and returns a list of tasks"""
-        tasks: PyList[asyncio.Task] = []
-        for cor, task in zip_longest(self._events.get(name, []),
-                                     self._tasks.get(name, [])):
-            # Either restart the task or skip it
+        handlers = self._events.get(name)
+        if not handlers:
+            return []
+
+        # Keep each running task in the same slot as its event handler.
+        # A repeated key press must not discard an already-running script.
+        previous = self._tasks.get(name, [])
+        active = []
+        started = []
+        for index, handler in enumerate(handlers):
+            task = previous[index] if index < len(previous) else None
             if task is not None and not task.done():
                 if not restart:
+                    active.append(task)
                     continue
                 task.cancel()
-
-            # TODO Better task restart behavior
-            # Threads which are restarted are not rescheduled to be
-            # run later. Instead, they are restarted with the same
-            # place in line. Implementing this behavior with asyncio
-            # may require a custom event loop.
-
-            # Start the task
-            if cor is not None:
-                if eager_start:
-                    tasks.append(asyncio.Task(
-                        cor(util),
-                        loop=asyncio.get_running_loop(),
-                        eager_start=True,
-                    ))
-                else:
-                    tasks.append(asyncio.create_task(cor(util)))
-
-        self._tasks[name] = tasks
-        return tasks
+            if eager_start:
+                task = asyncio.Task(handler(util), loop=asyncio.get_running_loop(), eager_start=True)
+            else:
+                task = asyncio.create_task(handler(util))
+            active.append(task)
+            started.append(task)
+        self._tasks[name] = active
+        return started
 
     def stop_other(self):
         """Stop scripts other than the current"""
-        this_task = asyncio.current_task()
-        this_name: Optional[str] = None
-
-        for name in self._tasks:
-            for task in self._tasks[name]:
-                if task is this_task:
-                    this_name = name
-                else:
+        current = asyncio.current_task()
+        for tasks in self._tasks.values():
+            for task in tasks:
+                if task is not current:
                     task.cancel()
-            self._tasks[name] = []
-        if this_name is None:
-            logger.warning("Failed to find running task for stop other.")
-        else:
-            self._tasks[this_name] = [this_task] if this_task else []
 
     def update(self, display: Any, create_mask: bool = False):
         """Clears dirty flags by updating the rect and image"""
@@ -770,7 +756,7 @@ class Target:
 
     def create_clone_of(self, util: 'Util', name: str):
         """Create a clone of this target"""
-        if len(self._clones) < config.MAX_CLONES:
+        if not config.MAX_CLONES or len(self._clones) < config.MAX_CLONES:
             # Get the target to clone
             if name == "_myself_":
                 target = self

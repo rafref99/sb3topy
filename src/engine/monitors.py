@@ -92,7 +92,7 @@ class Monitor(pg.sprite.DirtySprite):
     def monitor_name(self):
         return self.varname
 
-    def update(self, display):
+    def update(self, display, util=None):
         if not self.visible:
             return
 
@@ -265,13 +265,13 @@ class ListMonitor(pg.sprite.DirtySprite):
     def monitor_name(self):
         return self.listname
 
-    def update(self, display):
+    def update(self, display, util=None):
         if not self.visible:
             return
 
         try:
             scratch_list = getattr(self.target, self.listname)
-            value = list(getattr(scratch_list, "list", scratch_list))
+            value = getattr(scratch_list, "list", scratch_list)
         except AttributeError:
             value = []
 
@@ -280,21 +280,19 @@ class ListMonitor(pg.sprite.DirtySprite):
             self.scroll_index = max_scroll
             self.dirty = 2
 
-        if value != self.last_value or self.dirty or display.scale not in self._scale_cache:
-            self.last_value = value
-            self.render_monitor(display)
+        # Inspect the visible rows and the total length, not every item in
+        # a potentially 200,000-element list on each frame.
+        start = self.scroll_index
+        visible = tuple(_format_value(item) for item in value[start:start + self._visible_count()])
+        self.last_value = value
+        key = (len(value), visible, start, self.width, self.height, self.name)
+        if key != self._base_cache_key or self.dirty or display.scale not in self._scale_cache:
+            self.render_monitor(display, key)
             self.dirty = 1
 
-    def render_monitor(self, display):
+    def render_monitor(self, display, cache_key):
         width = max(1, self.width)
         height = max(1, self.height)
-        cache_key = (
-            tuple(_format_value(item) for item in self.last_value),
-            self.scroll_index,
-            width,
-            height,
-            self.name,
-        )
         if cache_key != self._base_cache_key:
             self._base_cache_key = cache_key
             self._scale_cache.clear()
@@ -406,6 +404,8 @@ class ReporterMonitor(Monitor):
             return round(self.target.ypos)
         if self.reporter == "direction":
             return round(self.target.direction)
+        if self.reporter == "volume":
+            return round(self.target.sounds.volume, 1)
         if self.reporter == "timer" and util is not None:
             return round(util.timer(), 1)
         return ""
