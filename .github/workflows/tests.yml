@@ -6,7 +6,7 @@ on:
 
 jobs:
   pytest:
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     env:
       SDL_VIDEODRIVER: dummy
       SDL_AUDIODRIVER: dummy
